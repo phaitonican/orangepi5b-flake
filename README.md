@@ -80,6 +80,88 @@ in the dev shell:
 nix develop
 ```
 
+## Updating
+
+Everything the board boots is pinned, so updates are deliberate. `flake.lock`
+pins nixpkgs; the U-Boot release and the vendor Wi-Fi/Bluetooth firmware are
+pinned in the source tree.
+
+### nixpkgs, kernel and linux-firmware
+
+The kernel is `pkgs.linuxPackages_latest` from nixpkgs, so updating the
+`nixpkgs` input also updates the kernel, Mesa and `linux-firmware`:
+
+```shell
+# Update every input
+nix flake update
+
+# Or update only nixpkgs
+nix flake update nixpkgs
+```
+
+Review the lock-file change and rebuild both images:
+
+```shell
+git diff flake.lock
+nix build .#server --out-link result-server
+nix build .#full --out-link result-full
+```
+
+Then switch the board with the updated lock file:
+
+```shell
+sudo nixos-rebuild switch --flake .#orangepi5b-full
+```
+
+A kernel bump can change the context of the Wi-Fi/Bluetooth device-tree patch
+in `hosts/orangepi5b/patches/`. If it no longer applies, refresh it against the
+new kernel source and rebuild.
+
+### U-Boot release
+
+The U-Boot `version` and source `hash` are pinned in
+`hosts/orangepi5b/u-boot.nix`. Bump `version`, then build; a stale hash makes
+the build fail with the correct one, which you can copy in:
+
+```shell
+nix build .#uboot
+```
+
+If the new release needs different options, regenerate the defconfig with `make
+savedefconfig` in a U-Boot tree and copy the result over
+`hosts/orangepi5b/u-boot/defconfig`.
+
+### Vendor Wi-Fi/Bluetooth firmware
+
+`linux-firmware` still does not ship the BCM43752 files, so they are fetched
+from a pinned `orangepi-xunlong/firmware` revision in
+`hosts/orangepi5b/common.nix`:
+
+```nix
+firmwareRevision = "dc163b0...";
+firmwareFiles = {
+  "brcmfmac43752-pcie.bin" = "sha256-...";
+  # ...
+};
+```
+
+Change `firmwareRevision`, then rebuild (`nix build .#server` or `.#full`). For
+each file whose contents changed, Nix reports the expected and actual hash;
+replace the corresponding entry in `firmwareFiles` with the new `sha256-...`
+value.
+
+### Using this flake as an input
+
+If this flake is an input of your own configuration, update it there instead:
+
+```shell
+nix flake update orangepi5b-flake
+```
+
+Because `nixpkgs` usually follows `orangepi5b-flake/nixpkgs`, this also moves
+your flake to the nixpkgs revision pinned here. Commit the resulting
+`flake.lock`.
+
 ## Flash an SD card
 
 ```shell
@@ -541,11 +623,10 @@ The device tree is taken from the kernel source tree mirrored in U-Boot
 (`dts/upstream/`); the generic `rk3588s-u-boot.dtsi` is applied automatically
 and already includes `&sdhci` in the SPL boot order, so eMMC boot works.
 
-To update U-Boot, change `version` (and `hash`) in
-`hosts/orangepi5b/u-boot.nix`; `nix build .#uboot` will report the correct
-hash if it is stale. If the new release needs different options, regenerate
-the defconfig with `make savedefconfig` in a U-Boot tree and copy the result
-over `hosts/orangepi5b/u-boot/defconfig`.
+To update U-Boot, bump `version` and `hash` in
+`hosts/orangepi5b/u-boot.nix`; see
+[U-Boot release](#u-boot-release) under [Updating](#updating) for the
+defconfig details.
 
 ## Layout
 
