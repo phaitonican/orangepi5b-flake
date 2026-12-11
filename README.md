@@ -25,59 +25,32 @@ RKNN-Toolkit2/librknnrt stack.
 
 ## Personalize (optional)
 
-The stock image creates the user `nixos` with password `nixos` and no SSH
-keys. Everything personal for this repository goes in one file:
+Personal settings, including SSH keys, go in `hosts/orangepi5b/local.nix`. It is
+imported by both profiles, applies to images and on-board rebuilds, and is empty
+by default. Keep it tracked, since flakes ignore untracked files.
 
-```text
-hosts/orangepi5b/local.nix
-```
-
-It is imported by the `server` and `full` configurations, so it applies to the
-images, `nixosConfigurations` and on-board rebuilds alike. The file is empty by
-default, so a stock checkout behaves exactly like the published images until
-you edit it; it contains commented examples for keys, hostname and packages.
-Keep it tracked by git, because flakes ignore untracked files.
-
-OpenSSH with password authentication is enabled, so the stock image is
-reachable as `nixos` with its password. The `root` account has no password, so
-key-based access is the only way to deploy as root. Add the keys you need
-before building if you want SSH from the first boot.
-
-For interactive logins, add a key for the unprivileged user:
+The stock image logs in as `nixos` with password `nixos`; `root` has no
+password. Add keys before building if you want SSH from the first boot:
 
 ```nix
+# interactive login
 users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
   "ssh-ed25519 AAAA... you@example"
 ];
-```
-
-Deploying with `--target-host` connects as the user in the target, and the
-commands in [Update the board](#update-the-board) use `root@`, so add a root
-key as well:
-
-```nix
+# nixos-rebuild --target-host root@...
 users.users.root.openssh.authorizedKeys.keys = [
   "ssh-ed25519 AAAA... you@example"
 ];
 ```
 
-If you did not add keys before flashing, put this repository on the board, add
-them in `hosts/orangepi5b/local.nix` and rebuild once:
-
-```shell
-sudo nixos-rebuild switch --flake .#orangepi5b-full
-# server image: .#orangepi5b-server
-```
-
-Once key login works, set
-`services.openssh.settings.PasswordAuthentication = false` in
-`hosts/orangepi5b/local.nix` and rebuild again.
+If you already flashed, add the same to `local.nix` on the board and rebuild
+once (see [Update the board](#update-the-board)). Once key login works, set
+`services.openssh.settings.PasswordAuthentication = false`.
 
 ## Build the image
 
-Personal settings and keys from `hosts/orangepi5b/local.nix` are baked into the
-image, so set them up first (see [Personalize](#personalize-optional)); without
-a root key, `--target-host root@...` cannot reach the stock image.
+Settings and keys from [Personalize](#personalize-optional) are baked into the
+image, so set them up first.
 
 ```shell
 nix build .#server --out-link result-server
