@@ -42,21 +42,22 @@ result-full/sd-image/nixos-image-full-sd-card-*.img
 
 ### Personalize before flashing (optional)
 
-The stock image creates the user `nixos` with password `nixos` and no SSH keys.
-To deploy over SSH right after the first boot, add your keys in a module before
-building:
+The stock image creates the user `nixos` with password `nixos` and no SSH
+keys. Everything personal for this repository goes in one file:
 
-```nix
-{ config, ... }:
-{
-  users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
-    "ssh-ed25519 AAAA... you@example"
-  ];
-  users.users.root.openssh.authorizedKeys.keys = [
-    "ssh-ed25519 AAAA... you@example"
-  ];
-}
+```text
+hosts/orangepi5b/local.nix
 ```
+
+It is imported by the `server` and `full` configurations, so it applies to the
+images, `nixosConfigurations` and on-board rebuilds alike. The file is empty by
+default, so a stock checkout behaves exactly like the published images until
+you edit it; it contains commented examples for keys, hostname and packages.
+Keep it tracked by git, because flakes ignore untracked files.
+
+If you want to log in over SSH right after the first boot, add your key there
+before building. See [SSH access and deployment
+keys](#ssh-access-and-deployment-keys) for the exact snippets.
 
 ## Flash the eMMC (maskrom)
 
@@ -100,7 +101,16 @@ power on.
 2. Run `passwd` and change the password.
 3. Connect the board to your network (Ethernet or Wi-Fi via NetworkManager).
 
-### Set up SSH deployment
+From here you can either keep working on the console or set up key-based SSH
+access, as described next.
+
+## SSH access and deployment keys
+
+OpenSSH with password authentication is enabled in the stock image, so you can
+log in as `nixos` with its password until you add keys. The `root` account has
+no password and only becomes reachable once you add a root key. Keys belong in
+`hosts/orangepi5b/local.nix`, whether you edit it before flashing or on the
+board followed by a rebuild.
 
 Deploy as root by adding a root key:
 
@@ -121,16 +131,21 @@ users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
 nix.settings.trusted-users = [ "@wheel" ];
 ```
 
-If you did not add keys before flashing, put this repository on the board and
-rebuild once:
+If you did not add keys before flashing, put this repository on the board, add
+them in `hosts/orangepi5b/local.nix` and rebuild once:
 
 ```shell
 sudo nixos-rebuild switch --flake .#orangepi5b-full
 # server image: .#orangepi5b-server
 ```
 
+The root key is used by `--target-host root@...`; the user key plus
+`trusted-users` is used by `--target-host nixos@... --elevate sudo` (see
+[Update the board](#update-the-board)).
+
 Once key login works, set
-`services.openssh.settings.PasswordAuthentication = false` and rebuild again.
+`services.openssh.settings.PasswordAuthentication = false` in
+`hosts/orangepi5b/local.nix` and rebuild again.
 
 ## Update the board
 
@@ -213,7 +228,9 @@ next to the eMMC: both use the root label `NIXOS_SD`.
 
 Keep this repository as board support and put your keys, hostname and packages
 in your own flake. Use `lib.mkSystem` with `lib.profiles`, or import
-`nixosModules.server`/`nixosModules.full` directly.
+`nixosModules.server`/`nixosModules.full` directly. (The equivalent for building
+this checkout directly is `hosts/orangepi5b/local.nix`; the exported modules do
+not include it.)
 
 ```nix
 {

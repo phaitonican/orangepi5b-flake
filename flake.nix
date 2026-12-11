@@ -43,6 +43,12 @@
         full = ./hosts/orangepi5b/full.nix;
       };
 
+      # Personal settings for this checkout: hostname, users, SSH keys,
+      # packages. It is empty by default. Only `configsFor` adds it, so the
+      # images and `nixosConfigurations` pick it up while `lib.mkSystem` and
+      # `nixosModules` stay free of this repository's personal settings.
+      local = ./hosts/orangepi5b/local.nix;
+
       # The shared board module, with the platform defaulted so it is usable
       # on its own. Profiles are layered on top of this.
       commonModule = {
@@ -87,6 +93,7 @@
           _name: profile:
           mkSystem {
             inherit profile buildSystem;
+            extraModules = [ local ];
           }
         ) profiles
       );

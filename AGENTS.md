@@ -64,6 +64,10 @@ Teflon. Do not add a driver-restricting `mesa.override` for size reasons.
   service/image configuration.
 - `hosts/orangepi5b/server.nix`, `full.nix`: only profile differences.
 - `hosts/orangepi5b/options.nix`, `defaults.nix`: board options and defaults.
+- `hosts/orangepi5b/local.nix`: personal settings for this checkout (SSH keys,
+  hostname, packages). Imported only by `configsFor`, so the images and
+  `nixosConfigurations` use it while the exported `lib`/`nixosModules` outputs
+  stay reusable board support.
 - `hosts/orangepi5b/mk-uboot.nix`, `u-boot.nix`, `u-boot/defconfig`: U-Boot
   package-set selection, board package and defconfig.
 - `hosts/orangepi5b/overlays/`: device-tree overlays.

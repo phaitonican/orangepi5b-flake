@@ -186,8 +186,9 @@ in
   # corresponding `lib.mkSystem` arguments), and change the password after the
   # first login.
   #
-  # No SSH keys are trusted by default. Add your own public key in a
-  # derivative of this flake, for example:
+  # No SSH keys are trusted by default. Add your own public key in
+  # `hosts/orangepi5b/local.nix` (or in your own derivative flake), for
+  # example:
   #
   #   users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
   #     "ssh-ed25519 AAAA... you@example"
@@ -197,7 +198,7 @@ in
   #   ];
   #
   # The `root` key is what `nixos-rebuild --target-host root@...` uses (see
-  # "Deploy over the network" in README.md). Set
+  # "SSH access and deployment keys" in README.md). Set
   # `services.openssh.settings.PasswordAuthentication = false` once key login
   # works.
   users.users.${config.orangepi5b.username} = {
