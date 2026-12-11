@@ -1,24 +1,20 @@
 { lib, pkgs, ... }:
 
 let
-  # U-Boot is needed at image-build time, so it must be built for the build
-  # platform. With a native aarch64 configuration that is just the native
-  # package set; when the NixOS configuration is cross-compiled on x86_64 we
-  # use the aarch64 cross set from the build platform's package set.
-  buildPkgs = pkgs.buildPackages;
-  ubootPkgsCross =
-    if buildPkgs.stdenv.hostPlatform.system == pkgs.stdenv.hostPlatform.system then
-      buildPkgs
-    else
-      buildPkgs.pkgsCross.aarch64-multiplatform;
+  defaults = import ./defaults.nix;
 
-  defaultUboot = buildPkgs.callPackage ./u-boot.nix { pkgsCross = ubootPkgsCross; };
+  # U-Boot is needed at image-build time, so it must be built for the build
+  # platform. mk-uboot.nix knows the board's target system and selects the
+  # native or cross package set accordingly.
+  defaultUboot = import ./mk-uboot.nix {
+    buildPkgs = pkgs.buildPackages;
+  };
 in
 {
   options.orangepi5b = {
     username = lib.mkOption {
       type = lib.types.str;
-      default = "nixos";
+      default = defaults.username;
       description = ''
         Initial normal user created for the board. Override this with
         `orangepi5b.username`, or through `lib.mkSystem`'s `username`
@@ -28,7 +24,7 @@ in
 
     initialPassword = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = "nixos";
+      default = defaults.initialPassword;
       description = ''
         Initial password for `orangepi5b.username`. Change it on first login.
         Set to `null` to create the account without a password (for example

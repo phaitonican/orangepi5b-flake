@@ -72,9 +72,10 @@ result-full/sd-image/nixos-image-full-sd-card-*.img
 On `x86_64-linux`, `nix build .#server`/`.#full` selects the cross-compiled
 image. On the board, the same attributes build the image natively. The first
 cross build compiles quite a few packages; later builds reuse the Nix store.
-The NixOS configurations themselves are always native, which is what
-`nixos-rebuild` uses on the board. Formatting and flashing tools are available
-in the dev shell:
+The stock `orangepi5b-server`/`orangepi5b-full` configurations are native,
+which is what `nixos-rebuild` uses on the board; the `*-cross` variants are
+only for deploying from x86_64. Formatting and flashing tools are available in
+the dev shell:
 
 ```shell
 nix develop
@@ -219,12 +220,15 @@ Both images create one normal user, `nixos`, with the initial password
 - Full image: member of `wheel`, `networkmanager`, `video`, `render` and
   `audio`.
 
-Change the password with `passwd` after the first login. The stock images use
-the defaults from `flake.nix`:
+Change the password with `passwd` after the first login. The defaults are
+defined once in `hosts/orangepi5b/defaults.nix` and shared by the stock images
+and the standalone `nixosModules`:
 
 ```nix
-defaultUsername = "nixos";
-defaultInitialPassword = "nixos";
+{
+  username = "nixos";
+  initialPassword = "nixos";
+}
 ```
 
 Derivative flakes can pass `username`/`initialPassword` to `lib.mkSystem`, or
@@ -317,7 +321,7 @@ export NIX_SSHOPTS="-p 2222 -i ~/.ssh/orangepi5b"
 
 Everything above describes the stock images. This flake can also be consumed
 as an input by a private or derivative flake. Use `lib.mkSystem` with the
-profile fragments in `lib.profiles` (or use the self-contained
+profiles in `lib.profiles` (or use the self-contained
 `nixosModules.server`/`nixosModules.full` directly) instead of copying
 `common.nix`, `server.nix` or `full.nix`:
 
@@ -338,9 +342,17 @@ profile fragments in `lib.profiles` (or use the self-contained
           username ? "admin",
           initialPassword ? "change-me",
           extraModules ? [ ],
+          extraSpecialArgs ? { },
         }:
         orangepi5b-flake.lib.mkSystem {
-          inherit profile buildSystem username initialPassword extraModules;
+          inherit
+            profile
+            buildSystem
+            username
+            initialPassword
+            extraModules
+            extraSpecialArgs
+            ;
         };
 
       board = mkBoard {
@@ -367,9 +379,13 @@ profile fragments in `lib.profiles` (or use the self-contained
 `lib.mkSystem` includes `common.nix`, the platform settings and the matching
 U-Boot build. It appends `extraModules` after the profile, so the kernel,
 Wi-Fi/Bluetooth patch, SD-image assembly and common services stay in sync
-automatically. `username` and `initialPassword` are board options
+automatically. Board defaults are set with `lib.mkDefault`, so ordinary
+definitions in your own modules override them. `username` and `initialPassword`
+are board options
 (`orangepi5b.username`/`orangepi5b.initialPassword`), so they can also be set
-from `extraModules`. Put your board-specific overrides in
+from `extraModules`. Modules should read those options; the old
+`username`/`initialPassword`/`uboot` special arguments are no longer provided.
+Put your board-specific overrides in
 `hosts/my-board.nix`:
 
 ```nix
@@ -407,17 +423,21 @@ nixos-rebuild switch --flake .#my-board-cross --target-host root@my-board
 
 Start from `lib.profiles.server` for the minimal image or `lib.profiles.full`
 for the GPU/NPU/media image. If you only need a native configuration, the
-self-contained `nixosModules.server`/`nixosModules.full` can be used directly:
+self-contained `nixosModules.server`/`nixosModules.full` can be imported
+directly; they default the platform to `aarch64-linux`:
 
 ```nix
 nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
   modules = [
-    { nixpkgs.hostPlatform = "aarch64-linux"; }
     orangepi5b-flake.nixosModules.server
     ./hosts/my-board.nix
   ];
 };
 ```
+
+`nixosModules.common` is the shared board module without a profile; `lib.profiles`
+only contains `server` and `full`. Use `nixosModules.common` when composing your
+own profile; normally start from `server` or `full`.
 
 Use `extraSpecialArgs` for values your own modules consume, for example a
 public domain:
@@ -432,6 +452,9 @@ The prebuilt `orangepi5b-server`/`orangepi5b-full` configurations and the
 `packages` outputs remain available if you only want to build the stock images.
 
 ## Features
+
+The module files under `hosts/orangepi5b/` are the source of truth; the lists
+below summarize their effects.
 
 ### Board support (both images)
 
@@ -465,8 +488,7 @@ The rest of the stack is enabled as well:
 
 - `networking.networkmanager.enable` + `wpa_supplicant`
 - `hardware.bluetooth.enable` + BlueZ
-- the `brcmfmac`, `brcmutil`, `bluetooth`, `hci_uart`, `btbcm` and `btusb`
-  modules
+- the `brcmfmac`, `brcmutil`, `bluetooth`, `hci_uart` and `btbcm` modules
 - full `linux-firmware` (Broadcom/Cypress, Mali, etc.)
 - the wireless regulatory database
 - Wi-Fi power save disabled (`wifi.powersave = false`), since brcmfmac's power
@@ -521,9 +543,9 @@ but disables:
 
 Otherwise the configuration stays close to a stock NixOS installation:
 documentation, default packages, journald limits, swap and Nix GC are left at
-their NixOS defaults. Only board support (kernel, initramfs, device tree,
-firmware and U-Boot), the `nixos` user, SSH, the Nix flakes/command settings
-and Wi-Fi power save (see [SSH hangs or freezes over
+their NixOS defaults. Only board support (kernel, initramfs, device tree, CPU
+governor, firmware and U-Boot), the `nixos` user, SSH, the Nix flakes/command
+settings and Wi-Fi power save (see [SSH hangs or freezes over
 Wi-Fi](#ssh-hangs-or-freezes-over-wi-fi)) are set explicitly.
 
 ### Not supported by mainline yet
@@ -604,10 +626,12 @@ ext4, so no reboot is needed. Partition 1 (`BOOT`, 16 MiB) is left alone.
 ## U-Boot
 
 U-Boot is built from the upstream release pinned in
-`hosts/orangepi5b/u-boot.nix` (currently v2026.10), cross-compiled for
-`aarch64`. The result is the combined `u-boot-rockchip.bin` image
-(idbloader + U-Boot FIT), which is written at sector 64 (32 KiB); this is why
-`firmwarePartitionOffset` is 32 MiB. `nix build .#uboot` builds just U-Boot.
+`hosts/orangepi5b/u-boot.nix` (currently v2026.10) for `aarch64`: natively on
+the board and cross-compiled on x86_64. The result is the combined
+`u-boot-rockchip.bin` image
+(idbloader + U-Boot FIT), written at sector 64 (32 KiB). The image keeps a
+32 MiB gap before the first partition (`firmwarePartitionOffset`) for it.
+`nix build .#uboot` builds just U-Boot.
 
 Upstream has a device tree for the 5B but no defconfig, so
 `hosts/orangepi5b/u-boot/defconfig` is installed into the source tree before
@@ -632,8 +656,10 @@ defconfig details.
 
 | File | Purpose |
 | --- | --- |
-| `flake.nix` | Inputs, native and cross configurations, `lib.profiles`/`lib.mkSystem`, `nixosModules`, dev shell |
+| `flake.nix` | Inputs, native and cross configurations, `lib.profiles`/`lib.mkSystem`, `nixosModules`, formatter and dev shell |
 | `hosts/orangepi5b/options.nix` | `orangepi5b.username`, `orangepi5b.initialPassword` and `orangepi5b.uboot` options |
+| `hosts/orangepi5b/defaults.nix` | Default username and initial password shared by `flake.nix` and `options.nix` |
+| `hosts/orangepi5b/mk-uboot.nix` | Selects the native or cross package set used to build U-Boot |
 | `hosts/orangepi5b/common.nix` | Shared kernel, boot, storage, users, services, SD-image assembly |
 | `hosts/orangepi5b/server.nix` | Minimal server profile |
 | `hosts/orangepi5b/full.nix` | GPU/NPU/media profile |

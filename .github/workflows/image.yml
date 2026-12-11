@@ -1,8 +1,9 @@
 name: Image
 
 # The regular Check workflow only evaluates the flake and builds U-Boot. A
-# full image build is where a stale `linuxPackages_latest` kernel patch or a
-# broken cross-compilation shows up, so run it on a schedule (and on demand).
+# full image build is where a stale `linuxPackages_latest` kernel patch, the
+# full profile's Mesa/rkmon overrides, or a broken cross-compilation shows up,
+# so build both images on a schedule (and on demand).
 on:
   schedule:
     - cron: "0 4 * * 0"
@@ -12,13 +13,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - server
+          - full
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -29,5 +36,14 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Build server image
-        run: nix build .#server --no-link
+      - name: Restore and save Nix store cache
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-image-${{ matrix.image }}-${{ hashFiles('flake.lock', '**/*.nix') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 8G
+
+      - name: Build ${{ matrix.image }} image
+        run: nix build .#${IMAGE} --no-link
+        env:
+          IMAGE: ${{ matrix.image }}

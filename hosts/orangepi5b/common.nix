@@ -7,7 +7,7 @@
 }:
 
 let
-  # U-Boot built from upstream U-Boot v2026.10 (see u-boot.nix). The combined
+  # U-Boot built from the upstream release pinned in u-boot.nix. The combined
   # u-boot-rockchip.bin contains the idbloader and the U-Boot FIT and is
   # written at sector 64 (32 KiB), which is why the first partition starts at
   # 32 MiB.
@@ -52,7 +52,7 @@ in
     # Latest mainline kernel from nixos-unstable. It has the RK3588S and
     # Orange Pi 5B device trees, Panthor/Panfrost GPU support, and the RK3588
     # eMMC driver.
-    kernelPackages = pkgs.linuxPackages_latest;
+    kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
 
     # Wi-Fi and Bluetooth on the 5B are not described by the upstream device
     # tree yet. The patch only touches rk3588s-orangepi-5b.dts, so the kernel
@@ -80,13 +80,13 @@ in
       "bluetooth"
       "hci_uart"
       "btbcm"
-      "btusb"
     ];
 
-    # sd-image.nix pulls in the "all hardware" profile. The board only needs
-    # the MMC/eMMC block driver to mount its root filesystem, so keep the
-    # initrd tiny and predictable.
-    initrd.includeDefaultModules = false;
+    # sd-image.nix also enables the "all hardware" profile. Disable that and
+    # the default initrd module list: the board only needs the MMC/eMMC block
+    # driver to mount its root filesystem, so keep the initrd tiny and
+    # predictable.
+    initrd.includeDefaultModules = lib.mkDefault false;
     # Add "nvme" if you move the root filesystem to an M.2 SSD.
     initrd.availableKernelModules = [ "mmc_block" ];
     initrd.kernelModules = [ "dm_mod" ];
@@ -98,11 +98,13 @@ in
     ];
 
     loader = {
-      grub.enable = false;
-      timeout = 0; # boot the default generation immediately
+      # sd-image boots via extlinux; GRUB is enabled by default and would
+      # otherwise require a device to install to.
+      grub.enable = lib.mkDefault false;
+      timeout = lib.mkDefault 0; # boot the default generation immediately
       generic-extlinux-compatible = {
-        enable = true;
-        configurationLimit = 5;
+        enable = lib.mkDefault true;
+        configurationLimit = lib.mkDefault 5;
       };
     };
 
@@ -112,13 +114,13 @@ in
     # did nothing on this board. growpart uses a per-partition kernel ioctl
     # instead and works on a live root; it is a no-op once the partition fills
     # the disk.
-    growPartition = true;
+    growPartition = lib.mkDefault true;
   };
 
   hardware = {
     deviceTree = {
-      enable = true;
-      name = "rockchip/rk3588s-orangepi-5b.dtb";
+      enable = lib.mkDefault true;
+      name = lib.mkDefault "rockchip/rk3588s-orangepi-5b.dtb";
     };
 
     # WiFi/Bluetooth stack is enabled in software for both profiles. The
@@ -126,16 +128,17 @@ in
     # its firmware yet, so the vendor brcmfmac43752-pcie.* files and the
     # BCM4362A2 Bluetooth patch are added separately.
     firmware = [ brcm43752Firmware ];
-    enableRedistributableFirmware = true;
-    wirelessRegulatoryDatabase = true;
-    bluetooth.enable = true;
+    enableRedistributableFirmware = lib.mkDefault true;
+    wirelessRegulatoryDatabase = lib.mkDefault true;
+    bluetooth.enable = lib.mkDefault true;
 
-    # sd-image.nix pulls in the all-hardware profile. The board only needs
-    # its specific device tree, so opt out globally.
-    enableAllHardware = lib.mkForce false;
+    # sd-image.nix enables the all-hardware profile at normal priority. Win
+    # over that, but stay below lib.mkForce so a derivative can re-enable it
+    # with `hardware.enableAllHardware = lib.mkForce true;`.
+    enableAllHardware = lib.mkOverride 60 false;
   };
 
-  powerManagement.cpuFreqGovernor = "schedutil";
+  powerManagement.cpuFreqGovernor = lib.mkDefault "schedutil";
 
   # ---------------------------------------------------------------------------
   # Nix
@@ -150,25 +153,25 @@ in
   # Networking / services
   # ---------------------------------------------------------------------------
 
-  networking.hostName = "orangepi5b";
+  networking.hostName = lib.mkDefault "orangepi5b";
 
   # WiFi/BT management in software. NetworkManager also sets the wireless
   # regulatory domain and pulls in wpa_supplicant.
-  networking.networkmanager.enable = true;
+  networking.networkmanager.enable = lib.mkDefault true;
 
   # brcmfmac's power save on the AP6275P makes the link drop frames and adds
   # multi-100 ms latency spikes, which stalls TCP sessions (SSH freezes) on an
   # otherwise healthy connection. The board is mains-powered, so keep the
   # radio awake.
-  networking.networkmanager.wifi.powersave = false;
+  networking.networkmanager.wifi.powersave = lib.mkDefault false;
 
   services.openssh = {
     # Not part of a stock NixOS install, but the only way to administer a
     # headless board. Password authentication is left at the NixOS default
     # (enabled) so the initial login works; add an SSH key and turn it off
     # once you are set up.
-    enable = true;
-    openFirewall = true;
+    enable = lib.mkDefault true;
+    openFirewall = lib.mkDefault true;
   };
 
   # ---------------------------------------------------------------------------
@@ -210,26 +213,26 @@ in
 
   # Let systemd grow the ext4 root filesystem after growpart has enlarged the
   # partition (see boot.growPartition). Both steps are no-ops once grown.
-  fileSystems."/".autoResize = true;
+  fileSystems."/".autoResize = lib.mkDefault true;
 
   sdImage = {
-    compressImage = false;
+    compressImage = lib.mkDefault false;
 
     # boot.growPartition + fileSystems."/".autoResize replace the one-shot
     # first-boot expansion, which silently did nothing on this board.
-    expandOnBoot = false;
+    expandOnBoot = lib.mkDefault false;
 
     # U-Boot lives in the gap before the first partition. 32 MiB is plenty
     # for the ~10 MiB u-boot-rockchip.bin.
-    firmwarePartitionOffset = 32;
-    firmwarePartitionName = "BOOT";
-    firmwareSize = 16; # the FAT partition is unused by this board
+    firmwarePartitionOffset = lib.mkDefault 32;
+    firmwarePartitionName = lib.mkDefault "BOOT";
+    firmwareSize = lib.mkDefault 16; # the FAT partition is unused by this board
 
     # The FAT partition is only a placeholder on this board; /boot lives on
     # the ext4 root partition.
-    populateFirmwareCommands = "";
+    populateFirmwareCommands = lib.mkDefault "";
 
-    populateRootCommands = ''
+    populateRootCommands = lib.mkDefault ''
       mkdir -p ./files/boot
       ${config.boot.loader.generic-extlinux-compatible.populateCmd} \
         -c ${config.system.build.toplevel} -d ./files/boot
@@ -237,10 +240,10 @@ in
 
     # The upstream-built `u-boot-rockchip.bin` combines the idbloader and the
     # U-Boot FIT; it is written at sector 64 (32 KiB / 0x40).
-    postBuildCommands = ''
+    postBuildCommands = lib.mkDefault ''
       dd if=${u-boot} of=$img bs=512 seek=64 conv=notrunc,fsync status=none
     '';
   };
 
-  system.stateVersion = "26.11";
+  system.stateVersion = lib.mkDefault "26.11";
 }

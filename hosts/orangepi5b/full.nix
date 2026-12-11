@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -22,8 +23,6 @@ let
   });
 in
 {
-  imports = [ ./options.nix ];
-
   # Full media/NPU profile:
   # - HDMI 2.1 + Mali-G610 (Panthor) GPU
   # - mainline 3-core NPU (rocket) + Mesa rocket/Teflon userspace
@@ -44,8 +43,10 @@ in
     # far smaller than a stock Mesa closure. If the GPU ever fails to probe,
     # add "llvmpipe" back here.
     graphics = {
-      enable = true;
-      package =
+      enable = lib.mkDefault true;
+      # hardware/graphics.nix defaults this to pkgs.mesa. Beat that default,
+      # but stay above normal priority so a consumer can still override it.
+      package = lib.mkOverride 900 (
         (pkgs.mesa.override {
           galliumDrivers = [
             "panfrost"
@@ -57,7 +58,8 @@ in
             # VA-API's state tracker needs r600/radeonsi/nouveau/virgl, none of
             # which we build. Disable it or Mesa's configure step fails.
             mesonFlags = old.mesonFlags ++ [ "-Dgallium-va=disabled" ];
-          });
+          })
+      );
     };
   };
 
@@ -71,5 +73,7 @@ in
     rkmon # GPU/NPU/VPU/RGA/thermal monitor for RK3588
   ];
 
+  # Merges with sd-image's "sd-card" tag and determines the image filename
+  # (nixos-image-full-sd-card-...). Use lib.mkForce to replace the tags.
   system.nixos.tags = [ "full" ];
 }

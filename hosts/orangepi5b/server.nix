@@ -1,5 +1,4 @@
 {
-  lib,
   ...
 }:
 
@@ -12,7 +11,7 @@
   #
   # The common board configuration still gives you serial + HDMI console,
   # eMMC/SD, gigabit Ethernet, SSH, etc.
-  hardware.graphics.enable = lib.mkDefault false;
+  # hardware.graphics is left at the NixOS default (disabled).
 
   # Do not waste memory or log firmware errors on hardware this profile does
   # not use. Keep rockchipdrm loaded only for the simple HDMI text console.
@@ -23,5 +22,7 @@
     "rockchip-rga"
   ];
 
+  # Merges with sd-image's "sd-card" tag and determines the image filename
+  # (nixos-image-sd-card-server-...). Use lib.mkForce to replace the tags.
   system.nixos.tags = [ "server" ];
 }

@@ -6,7 +6,7 @@
 # device tree selected.
 {
   fetchFromGitHub,
-  pkgsCross,
+  ubootPkgs,
   version ? "2026.10",
   hash ? "sha256-BXIpyAY+uKSohrdG4BxAo0zq4CYmh2z9rFw1jA7Yu8s=",
 }:
@@ -15,7 +15,7 @@ let
   # nixpkgs' Orange Pi 5 package already knows how to build Rockchip U-Boot:
   # it supplies the RK3588 BL31 (ATF) and DDR TPL blobs that binman needs for
   # the combined u-boot-rockchip.bin image.
-  base = pkgsCross.ubootOrangePi5.override {
+  base = ubootPkgs.ubootOrangePi5.override {
     inherit version;
 
     src = fetchFromGitHub {
@@ -28,10 +28,9 @@ let
     defconfig = "orangepi-5b-rk3588s_defconfig";
 
     # The 5B has no SPI NOR flash, so ROCKCHIP_SPI_IMAGE is disabled in the
-    # defconfig and u-boot-rockchip-spi.bin is not produced.
+    # defconfig and u-boot-rockchip-spi.bin is not produced. The combined
+    # u-boot-rockchip.bin is the only artifact the image needs.
     filesToInstall = [
-      "u-boot.itb"
-      "idbloader.img"
       "u-boot-rockchip.bin"
     ];
   };
