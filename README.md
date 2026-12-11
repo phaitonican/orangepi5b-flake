@@ -350,6 +350,96 @@ export NIX_SSHOPTS="-p 2222 -i ~/.ssh/orangepi5b"
 It does **not** rewrite the partition table or U-Boot. U-Boot updates are
 deliberate reflashes; see [U-Boot release](#u-boot-release).
 
+### Updating nixpkgs, U-Boot and firmware
+
+Everything the board boots is pinned, so updates are deliberate. `flake.lock`
+pins nixpkgs, which also selects the U-Boot and kernel versions; the vendor
+Wi-Fi/Bluetooth firmware is pinned in the source tree.
+
+#### nixpkgs, kernel and linux-firmware
+
+The kernel is `pkgs.linuxPackages_latest` and Mesa is the stock `pkgs.mesa`
+from nixpkgs, so updating the `nixpkgs` input also updates the kernel, Mesa and
+`linux-firmware`:
+
+```shell
+# Update every input
+nix flake update
+
+# Or update only nixpkgs
+nix flake update nixpkgs
+```
+
+Review the lock-file change and rebuild both images:
+
+```shell
+git diff flake.lock
+nix build .#server --out-link result-server
+nix build .#full --out-link result-full
+```
+
+Then apply the updated lock file the same way as in the options above:
+
+```shell
+# On the board (native)
+sudo nixos-rebuild switch --flake .#orangepi5b-full
+
+# Or from an x86_64-linux build machine
+nixos-rebuild switch --flake .#orangepi5b-full-cross \
+  --target-host root@orangepi5b
+
+# Or from an aarch64-linux build machine
+nixos-rebuild switch --flake .#orangepi5b-full \
+  --target-host root@orangepi5b
+```
+
+A kernel bump can change the labels or nodes that the Wi-Fi/Bluetooth
+device-tree overlay in `hosts/orangepi5b/overlays/` expects. If the overlay no
+longer applies, update it against the new kernel device tree and rebuild; the
+kernel itself is not rebuilt.
+
+#### U-Boot release
+
+U-Boot uses the version and source already packaged by nixpkgs; there is no
+separate source pin in this repository. Update it together with everything
+else via the `nixpkgs` input, then build it to catch defconfig/Kconfig drift:
+
+```shell
+nix flake update nixpkgs
+nix build .#uboot
+```
+
+If the new release needs different options, regenerate the defconfig with `make
+savedefconfig` in a U-Boot tree and copy the result over
+`hosts/orangepi5b/u-boot/defconfig`.
+
+**U-Boot is not updated by `nixos-rebuild`.** It lives in the gap before the
+first partition (sector 64), outside the filesystems that NixOS manages. The
+simple and safe way to deploy a new U-Boot is to rebuild the image and reflash
+eMMC via [maskrom](#step-2-flash-the-emmc-maskrom). For an in-place update,
+boot a rescue system and write the new `u-boot-rockchip.bin` to sector 64 of
+the eMMC (`bs=512 seek=64`); a mistake there can make the board unbootable, so
+prefer a full reflash unless you have a recovery path.
+
+#### Vendor Wi-Fi/Bluetooth firmware
+
+`linux-firmware` still does not ship the BCM43752 files, so they are fetched
+from a pinned `orangepi-xunlong/firmware` revision in
+`hosts/orangepi5b/common.nix`:
+
+```nix
+firmwareRevision = "dc163b0...";
+firmwareFiles = {
+  "brcmfmac43752-pcie.bin" = "sha256-...";
+  # ...
+};
+```
+
+Change `firmwareRevision`, then rebuild (`nix build .#server` or `.#full`). For
+each file whose contents changed, Nix reports the expected and actual hash;
+replace the corresponding entry in `firmwareFiles` with the new `sha256-...`
+value.
+
 ## Other ways to install and deploy
 
 The update paths above are the recommended ones. The following options exist
@@ -519,94 +609,6 @@ Because `nixpkgs` usually follows `orangepi5b-flake/nixpkgs`, this also moves
 your flake to the nixpkgs revision pinned here. Commit the resulting
 `flake.lock`, rebuild the image if you need a new install medium, and deploy to
 the board as in [Step 4](#step-4-update-the-board).
-
-## Updating
-
-Everything the board boots is pinned, so updates are deliberate. `flake.lock`
-pins nixpkgs, which also selects the U-Boot and kernel versions; the vendor
-Wi-Fi/Bluetooth firmware is pinned in the source tree.
-
-### nixpkgs, kernel and linux-firmware
-
-The kernel is `pkgs.linuxPackages_latest` and Mesa is the stock `pkgs.mesa`
-from nixpkgs, so updating the `nixpkgs` input also updates the kernel, Mesa and
-`linux-firmware`:
-
-```shell
-# Update every input
-nix flake update
-
-# Or update only nixpkgs
-nix flake update nixpkgs
-```
-
-Review the lock-file change and rebuild both images:
-
-```shell
-git diff flake.lock
-nix build .#server --out-link result-server
-nix build .#full --out-link result-full
-```
-
-Then deploy the updated lock file with the matching configuration for your
-build machine:
-
-```shell
-# x86_64-linux
-nixos-rebuild switch --flake .#orangepi5b-full-cross \
-  --target-host root@orangepi5b
-
-# aarch64-linux
-nixos-rebuild switch --flake .#orangepi5b-full \
-  --target-host root@orangepi5b
-```
-
-A kernel bump can change the labels or nodes that the Wi-Fi/Bluetooth
-device-tree overlay in `hosts/orangepi5b/overlays/` expects. If the overlay no
-longer applies, update it against the new kernel device tree and rebuild; the
-kernel itself is not rebuilt.
-
-### U-Boot release
-
-U-Boot uses the version and source already packaged by nixpkgs; there is no
-separate source pin in this repository. Update it together with everything
-else via the `nixpkgs` input, then build it to catch defconfig/Kconfig drift:
-
-```shell
-nix flake update nixpkgs
-nix build .#uboot
-```
-
-If the new release needs different options, regenerate the defconfig with `make
-savedefconfig` in a U-Boot tree and copy the result over
-`hosts/orangepi5b/u-boot/defconfig`.
-
-**U-Boot is not updated by `nixos-rebuild`.** It lives in the gap before the
-first partition (sector 64), outside the filesystems that NixOS manages. The
-simple and safe way to deploy a new U-Boot is to rebuild the image and reflash
-eMMC via [maskrom](#step-2-flash-the-emmc-maskrom). For an in-place update,
-boot a rescue system and write the new `u-boot-rockchip.bin` to sector 64 of
-the eMMC (`bs=512 seek=64`); a mistake there can make the board unbootable, so
-prefer a full reflash unless you have a recovery path.
-
-### Vendor Wi-Fi/Bluetooth firmware
-
-`linux-firmware` still does not ship the BCM43752 files, so they are fetched
-from a pinned `orangepi-xunlong/firmware` revision in
-`hosts/orangepi5b/common.nix`:
-
-```nix
-firmwareRevision = "dc163b0...";
-firmwareFiles = {
-  "brcmfmac43752-pcie.bin" = "sha256-...";
-  # ...
-};
-```
-
-Change `firmwareRevision`, then rebuild (`nix build .#server` or `.#full`). For
-each file whose contents changed, Nix reports the expected and actual hash;
-replace the corresponding entry in `firmwareFiles` with the new `sha256-...`
-value.
 
 ## Troubleshooting and recovery
 
@@ -820,8 +822,9 @@ The device tree is taken from the kernel source tree mirrored in U-Boot
 and already includes `&sdhci` in the SPL boot order, so eMMC boot works.
 
 To update U-Boot, update the `nixpkgs` input and run `nix build .#uboot`; see
-[U-Boot release](#u-boot-release) under [Updating](#updating) for the defconfig
-and deployment details.
+[U-Boot release](#u-boot-release) under
+[Updating nixpkgs, U-Boot and firmware](#updating-nixpkgs-uboot-and-firmware)
+for the defconfig and deployment details.
 
 ## Repository layout
 
