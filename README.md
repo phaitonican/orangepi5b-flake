@@ -1,16 +1,85 @@
 # NixOS on the Orange Pi 5B (RK3588S)
 
-Two NixOS SD-card images for the Orange Pi 5B. Both are cross-compiled on an
-`x86_64-linux` machine, so no emulation or second build machine is needed.
-The `nixosConfigurations` used on the board itself stay native
-(`aarch64-linux`), so `nixos-rebuild switch` there does not need x86_64 build
-tools.
+Two NixOS images for the Orange Pi 5B, usable on SD or eMMC. The normal way to
+run this board is:
 
-## Quick start
+1. build the image on an `x86_64-linux` machine (cross-compiled, no emulation);
+2. write it to the board's eMMC via maskrom;
+3. from then on, build updates on the PC and push them to the board over SSH.
 
-Build an image on your `x86_64-linux` machine:
+The board itself runs `aarch64-linux`, but it never has to compile anything
+during normal maintenance.
+
+## The architecture in one minute
+
+| | Build machine | Board |
+| --- | --- | --- |
+| Platform | `x86_64-linux` (normal PC) | `aarch64-linux` (RK3588S) |
+| Job | compiles images and updates | runs the result |
+| Flake attribute | `orangepi5b-<profile>-cross` | `orangepi5b-<profile>` |
+| Image output | `nix build .#server` / `.#full` | — |
+
+Every profile exists twice:
+
+- **`orangepi5b-server` / `orangepi5b-full`** are native `aarch64-linux`
+  configurations. Build these on the board or on another ARM machine.
+- **`orangepi5b-server-cross` / `orangepi5b-full-cross`** are the same systems
+  with `buildPlatform = x86_64-linux`. Build these on your PC.
+
+The `packages` outputs select the right one automatically: on `x86_64-linux`,
+`nix build .#server` uses the cross build; on the board, the same command uses
+the native build.
+
+**Do not mix them.** Building a `-cross` configuration on the board asks an ARM
+machine to run an x86_64 toolchain, and building a native configuration on the
+PC needs an aarch64 builder. Pair the attribute with the machine that does the
+build:
+
+| Build runs on | Use |
+| --- | --- |
+| x86_64 PC | `orangepi5b-<profile>-cross` |
+| the board | `orangepi5b-<profile>` |
+| another aarch64 machine | `orangepi5b-<profile>` |
+
+## The workflow at a glance
+
+```text
+x86_64 PC ── nix build .#server ──▶ image ── rkdeveloptool ──▶ eMMC
+     │                                                          │
+     └──────── nixos-rebuild --target-host root@orangepi5b ─────┘
+                 (build on the PC, copy, activate)
+```
+
+1. [Build the image](#step-1-build-the-image-on-the-pc) on the PC.
+2. [Flash it to eMMC](#step-2-flash-the-emmc-maskrom).
+3. [Boot and log in](#step-3-first-boot).
+4. [Deploy updates from the PC](#step-4-update-from-the-pc).
+
+## Before you start
+
+You need:
+
+- an `x86_64-linux` machine with Nix and flakes enabled;
+- an Orange Pi 5B with eMMC;
+- a USB-C data cable and access to the maskrom button for the first flash;
+- a USB-TTL serial adapter (strongly recommended for the first boot and for
+  recovery; the board uses `ttyS2` at `1500000` baud). HDMI also works.
+
+Choose a profile:
+
+| Output | Build | Description |
+| --- | --- | --- |
+| **server** | `nix build .#server` | Minimal headless server: no Mesa/GPU, no GPU/NPU/media modules, no `rkmon`; Wi-Fi/Bluetooth stack and full `linux-firmware` included |
+| **full** | `nix build .#full` | Everything: HDMI + Mali-G610 (Panthor), 3-core NPU (Rocket/Teflon), VPU/AV1 decode, RGA, full `linux-firmware`, `rkmon` |
+
+Both profiles share `hosts/orangepi5b/common.nix`; only the profile module
+differs (`server.nix` or `full.nix`).
+
+## Step 1: Build the image on the PC
 
 ```shell
+cd /path/to/orangepi5b-flake
+
 # Minimal headless server
 nix build .#server --out-link result-server
 
@@ -18,50 +87,7 @@ nix build .#server --out-link result-server
 nix build .#full --out-link result-full
 ```
 
-Flash it to an SD card (replace `/dev/sdX` with your card — check it twice,
-this overwrites the whole device):
-
-```shell
-sudo dd if=result-server/sd-image/nixos-image-sd-card-server-*.img \
-  of=/dev/sdX bs=4M status=progress conv=fsync
-```
-
-Put the card in the board, connect Ethernet and/or the serial console, and
-power on. Log in as `nixos` with password `nixos`, then run `passwd`.
-
-To install to eMMC instead, build the image the same way and follow
-[Flash the eMMC (maskrom mode)](#flash-the-emmc-maskrom-mode).
-
-More detail: [Images](#images) to choose a profile, [Build](#build) for the
-build outputs, [Flash an SD card](#flash-an-sd-card), and
-[First boot](#first-boot) for login and console details.
-
-## Images
-
-| Output | Build | Description |
-| --- | --- | --- |
-| **server** | `nix build .#server` | Minimal headless server: no Mesa/GPU, no GPU/NPU/media modules, no `rkmon`; Wi-Fi/Bluetooth stack and full `linux-firmware` included |
-| **full** | `nix build .#full` | Everything: HDMI + Mali-G610 (Panthor), 3-core NPU (Rocket/Teflon), VPU/AV1 decode, RGA, full `linux-firmware`, `rkmon` |
-
-Both images share the board configuration in
-`hosts/orangepi5b/common.nix`. Only the profile module differs:
-
-- `hosts/orangepi5b/server.nix`
-- `hosts/orangepi5b/full.nix`
-
-## Build
-
-```shell
-# Minimal server image
-nix build .#server --out-link result-server
-
-# Full GPU/NPU image
-nix build .#full --out-link result-full
-
-# U-Boot only (u-boot-rockchip.bin, i.e. idbloader + U-Boot FIT)
-nix build .#uboot
-```
-
+On `x86_64-linux`, these commands select the cross-compiled configurations.
 The images are written to:
 
 ```text
@@ -69,116 +95,53 @@ result-server/sd-image/nixos-image-sd-card-server-*.img
 result-full/sd-image/nixos-image-full-sd-card-*.img
 ```
 
-On `x86_64-linux`, `nix build .#server`/`.#full` selects the cross-compiled
-image. On the board, the same attributes build the image natively. The first
-cross build compiles quite a few packages; later builds reuse the Nix store.
-The stock `orangepi5b-server`/`orangepi5b-full` configurations are native,
-which is what `nixos-rebuild` uses on the board; the `*-cross` variants are
-only for deploying from x86_64. Formatting and flashing tools are available in
-the dev shell:
+The first build compiles quite a few packages; later builds reuse the Nix
+store. The `sd-image` name is a NixOS convention — the same `.img` is written
+to eMMC in the next step.
+
+Formatting and flashing tools are available in the dev shell:
 
 ```shell
 nix develop
 ```
 
-## Updating
+### Optional: personalize before flashing
 
-Everything the board boots is pinned, so updates are deliberate. `flake.lock`
-pins nixpkgs; the U-Boot release and the vendor Wi-Fi/Bluetooth firmware are
-pinned in the source tree.
+The stock image creates a user `nixos` with password `nixos` and trusts no SSH
+keys. If you want to deploy from the PC immediately after the first boot, add
+your key (and optionally `trusted-users`) to the configuration before building
+the image.
 
-### nixpkgs, kernel and linux-firmware
-
-The kernel is `pkgs.linuxPackages_latest` from nixpkgs, so updating the
-`nixpkgs` input also updates the kernel, Mesa and `linux-firmware`:
-
-```shell
-# Update every input
-nix flake update
-
-# Or update only nixpkgs
-nix flake update nixpkgs
-```
-
-Review the lock-file change and rebuild both images:
-
-```shell
-git diff flake.lock
-nix build .#server --out-link result-server
-nix build .#full --out-link result-full
-```
-
-Then switch the board with the updated lock file:
-
-```shell
-sudo nixos-rebuild switch --flake .#orangepi5b-full
-```
-
-A kernel bump can change the context of the Wi-Fi/Bluetooth device-tree patch
-in `hosts/orangepi5b/patches/`. If it no longer applies, refresh it against the
-new kernel source and rebuild.
-
-### U-Boot release
-
-The U-Boot `version` and source `hash` are pinned in
-`hosts/orangepi5b/u-boot.nix`. Bump `version`, then build; a stale hash makes
-the build fail with the correct one, which you can copy in:
-
-```shell
-nix build .#uboot
-```
-
-If the new release needs different options, regenerate the defconfig with `make
-savedefconfig` in a U-Boot tree and copy the result over
-`hosts/orangepi5b/u-boot/defconfig`.
-
-### Vendor Wi-Fi/Bluetooth firmware
-
-`linux-firmware` still does not ship the BCM43752 files, so they are fetched
-from a pinned `orangepi-xunlong/firmware` revision in
-`hosts/orangepi5b/common.nix`:
+For example, in a local module:
 
 ```nix
-firmwareRevision = "dc163b0...";
-firmwareFiles = {
-  "brcmfmac43752-pcie.bin" = "sha256-...";
-  # ...
-};
+{ config, ... }:
+{
+  networking.hostName = "orangepi5b";
+
+  users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAA... you@example"
+  ];
+  users.users.root.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAA... you@example"
+  ];
+}
 ```
 
-Change `firmwareRevision`, then rebuild (`nix build .#server` or `.#full`). For
-each file whose contents changed, Nix reports the expected and actual hash;
-replace the corresponding entry in `firmwareFiles` with the new `sha256-...`
-value.
+If you are only experimenting with the stock flake, adding just the two
+`users.users...` assignments inside `hosts/orangepi5b/common.nix` is enough.
+For a long-lived setup, keep personal settings in your own flake instead; see
+[Use this flake in your own configuration](#use-this-flake-in-your-own-configuration).
 
-### Using this flake as an input
+If you skip this step, you can set up key login after the first boot; see
+[Step 3](#step-3-first-boot).
 
-If this flake is an input of your own configuration, update it there instead:
+## Step 2: Flash the eMMC (maskrom)
 
-```shell
-nix flake update orangepi5b-flake
-```
-
-Because `nixpkgs` usually follows `orangepi5b-flake/nixpkgs`, this also moves
-your flake to the nixpkgs revision pinned here. Commit the resulting
-`flake.lock`.
-
-## Flash an SD card
-
-```shell
-sudo dd if=result-server/sd-image/nixos-image-sd-card-server-*.img \
-  of=/dev/sdX bs=4M status=progress conv=fsync
-```
-
-Use `result-full/...` instead for the full image. The U-Boot image is already
-written into the gap before the first partition by the flake, so you only need
-to write the `.img` file.
-
-## Flash the eMMC (maskrom mode)
-
-You need [`rkdeveloptool`](https://github.com/rockchip-linux/rkdeveloptool),
-which is included in the dev shell. Enter the dev shell from the flake root
-first, so the commands below are on `PATH`:
+This writes U-Boot, the boot menu and the root filesystem in one go, so it is
+the cleanest option for a blank board. You need
+[`rkdeveloptool`](https://github.com/rockchip-linux/rkdeveloptool), which is in
+the dev shell.
 
 ```shell
 cd /path/to/orangepi5b-flake
@@ -202,7 +165,8 @@ nix develop
    cd ..
    ```
 
-4. Upload the loader and write the chosen image:
+4. Upload the loader and write the image (replace `result-full` with
+   `result-server` if you built the server image):
 
    ```shell
    sudo rkdeveloptool db rkbin/rk3588_loader_*.bin
@@ -211,67 +175,24 @@ nix develop
    sudo rkdeveloptool rd
    ```
 
-## First boot
+The board now boots from eMMC. The image grows the root partition to fill the
+eMMC on first boot.
 
-Both images create one normal user, `nixos`, with the initial password
-`nixos` — similar to the NixOS installation media.
+## Step 3: First boot
 
-- Server image: member of `wheel` and `networkmanager`.
-- Full image: member of `wheel`, `networkmanager`, `video`, `render` and
-  `audio`.
+Connect the serial console (`ttyS2`, `1500000` baud) or an HDMI display, then
+power on.
 
-Change the password with `passwd` after the first login. The defaults are
-defined once in `hosts/orangepi5b/defaults.nix` and shared by the stock images
-and the standalone `nixosModules`:
+1. Log in as `nixos` with password `nixos`.
+2. Run `passwd` and change the password.
+3. Connect the board to your network (Ethernet is the most predictable; Wi-Fi
+   also works through NetworkManager).
 
-```nix
-{
-  username = "nixos";
-  initialPassword = "nixos";
-}
-```
+### Make SSH deployment work
 
-Derivative flakes can pass `username`/`initialPassword` to `lib.mkSystem`, or
-set the `orangepi5b.username`/`orangepi5b.initialPassword` options. The generic
-image trusts no SSH keys by default; add your own key and set
-`services.openssh.settings.PasswordAuthentication = false` in
-`hosts/orangepi5b/common.nix` before exposing the board to a network.
+Pick one of these, depending on how you want to deploy later:
 
-Serial console: `ttyS2` at `1500000` baud. An HDMI text console is also
-enabled.
-
-On the board, switch/update with the matching configuration:
-
-```shell
-sudo nixos-rebuild switch --flake .#orangepi5b-server
-# or
-sudo nixos-rebuild switch --flake .#orangepi5b-full
-```
-
-These configurations are built natively for `aarch64-linux`; the x86_64 cross
-setup only applies to the SD-card image builds and to the `*-cross`
-configurations described below.
-
-## Deploy over the network
-
-`nixos-rebuild` can build and activate the board from another machine over
-SSH, without logging in to the board.
-
-### Cross-build on x86_64 and push
-
-The `*-cross` configurations are the same systems as the image builds: they
-are cross-compiled on `x86_64-linux` and then copied to the board. This is the
-fastest option, because the x86_64 machine does the work.
-
-```shell
-nixos-rebuild switch --flake .#orangepi5b-full-cross \
-  --target-host root@orangepi5b
-```
-
-Use `.#orangepi5b-server-cross` for the server profile.
-
-This needs root SSH access to the board. Add a key for root in
-`hosts/orangepi5b/common.nix`, then switch once on the board to activate it:
+**Deploy as root** — add a root SSH key:
 
 ```nix
 users.users.root.openssh.authorizedKeys.keys = [
@@ -279,31 +200,110 @@ users.users.root.openssh.authorizedKeys.keys = [
 ];
 ```
 
-To deploy as the unprivileged `nixos` user instead, the board's Nix daemon
-must trust that user (otherwise copying the new system fails with *lacks a
-signature by a trusted key*), and `nixos-rebuild` must elevate with `sudo` on
-the target. Add this to `hosts/orangepi5b/common.nix` and switch once on the
-board:
+**Deploy as the unprivileged `nixos` user** — add a key for that user and let
+the Nix daemon trust `wheel`:
 
 ```nix
+users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
+  "ssh-ed25519 AAAA... you@example"
+];
+
 nix.settings.trusted-users = [ "@wheel" ];
 ```
 
+If you added these before flashing, just confirm that `ssh` works. Otherwise,
+put the flake source on the board (clone or copy this repository; the image does
+not include it), then run this from the repository root:
+
 ```shell
-nixos-rebuild switch --flake .#orangepi5b-full-cross \
-  --target-host nixos@orangepi5b \
-  --sudo --ask-sudo-password
+sudo nixos-rebuild switch --flake .#orangepi5b-full
+# server image: .#orangepi5b-server
 ```
 
-`--ask-sudo-password` prompts for the `nixos` user's password on the board.
-`--sudo`/`--ask-sudo-password` are the current `nixos-rebuild-ng` flags;
-older `nixos-rebuild` versions spell this `--use-remote-sudo`.
+That one build happens on the board, but after it succeeds all further updates
+can come from the PC. Once key login works, set
+`services.openssh.settings.PasswordAuthentication = false` and switch again.
+
+The server image puts `nixos` in `wheel` and `networkmanager`; the full image
+adds `video`, `render` and `audio`.
+
+## Step 4: Update from the PC
+
+This is the normal maintenance loop. On the PC, in the flake root:
+
+```shell
+nixos-rebuild switch --flake .#orangepi5b-server-cross \
+  --target-host root@orangepi5b
+```
+
+Use `.#orangepi5b-full-cross` for the full image. `nixos-rebuild` builds the
+system locally on the PC, copies the closure over SSH, and activates it on the
+board. No compiler or cross toolchain runs on the board. On a non-NixOS build
+machine, prefix the command with `nix run nixpkgs#nixos-rebuild --`.
+
+For kernel or initrd changes, use `boot` instead of `switch` and reboot when
+convenient; `switch` also works, but the running kernel stays in use until the
+next reboot.
+
+After editing the configuration, just run the same command again; there is no
+separate install step.
+
+### Deploy as the unprivileged user
+
+If you added `nix.settings.trusted-users = [ "@wheel" ]` and a key for `nixos`:
+
+```shell
+nixos-rebuild switch --flake .#orangepi5b-server-cross \
+  --target-host nixos@orangepi5b \
+  --elevate sudo --ask-elevate-password
+```
+
+Current `nixos-rebuild` uses `--elevate sudo --ask-elevate-password`; older
+versions spell this `--use-remote-sudo`.
+
+### SSH options
+
+Pass SSH options through `NIX_SSHOPTS`, for example:
+
+```shell
+export NIX_SSHOPTS="-p 2222 -i ~/.ssh/orangepi5b"
+```
+
+### What an update does not touch
+
+`nixos-rebuild` updates the system closure and the extlinux entries in `/boot`.
+It does **not** rewrite the partition table or U-Boot. U-Boot updates are
+deliberate reflashes; see [U-Boot release](#u-boot-release).
+
+## Other ways to install and deploy
+
+The path above is the recommended one. The following options exist for testing,
+fallbacks and special cases.
+
+### Use an SD card instead of eMMC
+
+The same image works from an SD card. This is useful for a first look or as a
+rescue system:
+
+```shell
+sudo dd if=result-server/sd-image/nixos-image-sd-card-server-*.img \
+  of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+Use `result-full/...` for the full image. The U-Boot image is already written
+into the gap before the first partition, so you only write the `.img`.
+
+For the real system, eMMC is faster and more reliable. For a blank board,
+maskrom flashing to eMMC is simpler than bootstrapping from SD.
+
+> Keep in mind that the image uses the root label `NIXOS_SD`. If you leave an
+> identical SD card inserted next to the eMMC, the label is ambiguous; only
+> use an SD rescue image with a different label, or use maskrom to recover.
 
 ### Build on the board
 
-Alternatively, let the board build its native configuration. This avoids the
-cross toolchain and the `trusted-users` requirement, but the board's CPU does
-the work (unchanged store paths are still reused):
+If you have no x86_64 machine, or a package does not cross-compile, let the
+board build its native configuration. From the PC:
 
 ```shell
 nixos-rebuild switch --flake .#orangepi5b-full \
@@ -311,19 +311,35 @@ nixos-rebuild switch --flake .#orangepi5b-full \
   --build-host root@orangepi5b
 ```
 
-Both methods accept SSH options via `NIX_SSHOPTS`, for example:
+Or log in to the board, enter the flake directory, and run it there (clone or
+copy the flake to the board first):
 
 ```shell
-export NIX_SSHOPTS="-p 2222 -i ~/.ssh/orangepi5b"
+sudo nixos-rebuild switch --flake .#orangepi5b-full
+# or
+sudo nixos-rebuild switch --flake .#orangepi5b-server
 ```
 
-## Use in your own configuration
+This avoids the cross toolchain and the `trusted-users` requirement, but the
+RK3588 does the work (unchanged store paths are still reused). Expect kernel
+and Mesa builds to be much slower than on the PC.
 
-Everything above describes the stock images. This flake can also be consumed
-as an input by a private or derivative flake. Use `lib.mkSystem` with the
-profiles in `lib.profiles` (or use the self-contained
-`nixosModules.server`/`nixosModules.full` directly) instead of copying
-`common.nix`, `server.nix` or `full.nix`:
+### Build on another aarch64 machine
+
+On an `aarch64-linux` builder, the plain `orangepi5b-<profile>` configurations
+are native. Build or deploy them the same way as on the board:
+
+```shell
+nixos-rebuild switch --flake .#orangepi5b-full \
+  --target-host root@orangepi5b
+```
+
+## Use this flake in your own configuration
+
+For a long-lived setup, keep this repository as board support and consume it
+from a private flake that contains your keys, hostname and packages. Use
+`lib.mkSystem` with the profiles in `lib.profiles`, or use the self-contained
+`nixosModules.server`/`nixosModules.full` directly.
 
 ```nix
 {
@@ -381,12 +397,11 @@ U-Boot build. It appends `extraModules` after the profile, so the kernel,
 Wi-Fi/Bluetooth patch, SD-image assembly and common services stay in sync
 automatically. Board defaults are set with `lib.mkDefault`, so ordinary
 definitions in your own modules override them. `username` and `initialPassword`
-are board options
-(`orangepi5b.username`/`orangepi5b.initialPassword`), so they can also be set
-from `extraModules`. Modules should read those options; the old
+are board options (`orangepi5b.username`/`orangepi5b.initialPassword`), so they
+can also be set from `extraModules`. Modules should read those options; the old
 `username`/`initialPassword`/`uboot` special arguments are no longer provided.
-Put your board-specific overrides in
-`hosts/my-board.nix`:
+
+Put your board-specific overrides in `hosts/my-board.nix`:
 
 ```nix
 { config, pkgs, ... }:
@@ -405,13 +420,10 @@ Put your board-specific overrides in
 }
 ```
 
-The public configurations trust no SSH keys by default, so add your own as
-above. Change the initial password on first login.
-
 Build or switch with your own names:
 
 ```shell
-# Cross-compiled SD-card image on x86_64
+# Cross-compiled image on x86_64
 nix build .#image --out-link result
 
 # Native switch on the board
@@ -421,10 +433,9 @@ sudo nixos-rebuild switch --flake .#my-board
 nixos-rebuild switch --flake .#my-board-cross --target-host root@my-board
 ```
 
-Start from `lib.profiles.server` for the minimal image or `lib.profiles.full`
-for the GPU/NPU/media image. If you only need a native configuration, the
-self-contained `nixosModules.server`/`nixosModules.full` can be imported
-directly; they default the platform to `aarch64-linux`:
+If you only need a native configuration, the self-contained
+`nixosModules.server`/`nixosModules.full` can be imported directly; they
+default the platform to `aarch64-linux`:
 
 ```nix
 nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
@@ -435,9 +446,9 @@ nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
 };
 ```
 
-`nixosModules.common` is the shared board module without a profile; `lib.profiles`
-only contains `server` and `full`. Use `nixosModules.common` when composing your
-own profile; normally start from `server` or `full`.
+`nixosModules.common` is the shared board module without a profile;
+`lib.profiles` only contains `server` and `full`. Start from `server` or `full`
+unless you are composing your own profile.
 
 Use `extraSpecialArgs` for values your own modules consume, for example a
 public domain:
@@ -448,8 +459,181 @@ extraSpecialArgs = {
 };
 ```
 
-The prebuilt `orangepi5b-server`/`orangepi5b-full` configurations and the
-`packages` outputs remain available if you only want to build the stock images.
+### Update the flake input
+
+If this flake is an input of your own configuration, update it there:
+
+```shell
+nix flake update orangepi5b-flake
+```
+
+Because `nixpkgs` usually follows `orangepi5b-flake/nixpkgs`, this also moves
+your flake to the nixpkgs revision pinned here. Commit the resulting
+`flake.lock`, rebuild the image if you need a new install medium, and deploy to
+the board as in [Step 4](#step-4-update-from-the-pc).
+
+## Updating
+
+Everything the board boots is pinned, so updates are deliberate. `flake.lock`
+pins nixpkgs; the U-Boot release and the vendor Wi-Fi/Bluetooth firmware are
+pinned in the source tree.
+
+### nixpkgs, kernel and linux-firmware
+
+The kernel is `pkgs.linuxPackages_latest` from nixpkgs, so updating the
+`nixpkgs` input also updates the kernel, Mesa and `linux-firmware`:
+
+```shell
+# Update every input
+nix flake update
+
+# Or update only nixpkgs
+nix flake update nixpkgs
+```
+
+Review the lock-file change and rebuild both images:
+
+```shell
+git diff flake.lock
+nix build .#server --out-link result-server
+nix build .#full --out-link result-full
+```
+
+Then deploy the updated lock file with the matching cross configuration:
+
+```shell
+nixos-rebuild switch --flake .#orangepi5b-full-cross \
+  --target-host root@orangepi5b
+```
+
+A kernel bump can change the context of the Wi-Fi/Bluetooth device-tree patch
+in `hosts/orangepi5b/patches/`. If it no longer applies, refresh it against the
+new kernel source and rebuild.
+
+### U-Boot release
+
+The U-Boot `version` and source `hash` are pinned in
+`hosts/orangepi5b/u-boot.nix`. Bump `version`, then build; a stale hash makes
+the build fail with the correct one, which you can copy in:
+
+```shell
+nix build .#uboot
+```
+
+If the new release needs different options, regenerate the defconfig with `make
+savedefconfig` in a U-Boot tree and copy the result over
+`hosts/orangepi5b/u-boot/defconfig`.
+
+**U-Boot is not updated by `nixos-rebuild`.** It lives in the gap before the
+first partition (sector 64), outside the filesystems that NixOS manages. The
+simple and safe way to deploy a new U-Boot is to rebuild the image and reflash
+eMMC via [maskrom](#step-2-flash-the-emmc-maskrom). For an in-place update,
+boot a rescue system and write the new `u-boot-rockchip.bin` to sector 64 of
+the eMMC (`bs=512 seek=64`); a mistake there can make the board unbootable, so
+prefer a full reflash unless you have a recovery path.
+
+### Vendor Wi-Fi/Bluetooth firmware
+
+`linux-firmware` still does not ship the BCM43752 files, so they are fetched
+from a pinned `orangepi-xunlong/firmware` revision in
+`hosts/orangepi5b/common.nix`:
+
+```nix
+firmwareRevision = "dc163b0...";
+firmwareFiles = {
+  "brcmfmac43752-pcie.bin" = "sha256-...";
+  # ...
+};
+```
+
+Change `firmwareRevision`, then rebuild (`nix build .#server` or `.#full`). For
+each file whose contents changed, Nix reports the expected and actual hash;
+replace the corresponding entry in `firmwareFiles` with the new `sha256-...`
+value.
+
+## Troubleshooting and recovery
+
+### If an update does not boot
+
+The configuration keeps the last five generations in `/boot`, but the
+bootloader timeout is `0`, so the default entry boots immediately. Keep a
+USB-TTL serial adapter and a known-good `.img` around.
+
+The reliable recovery path is to put the board back into maskrom mode and
+reflash eMMC with a known-good image. Reflashing resets `/var` and home
+directories, so keep data you care about outside the board or back it up.
+
+U-Boot itself is only changed by a deliberate reflash; a normal
+`nixos-rebuild` failure leaves the bootloader intact.
+
+### SSH hangs or freezes over Wi-Fi
+
+Symptom: `ssh` to the board hangs at `Connecting to ...` and times out, or an
+established session freezes, while `ping`, DNS and other traffic keep
+working. Other clients (phones, `nc`, `ping`) connect fine.
+
+The board is a Wi-Fi client, and OpenSSH marks interactive sessions with
+DSCP EF by default (`IPQoS ef`). Some routers drop or stall frames in
+certain DSCP classes on the way to a Wi-Fi client — this was observed with a
+Telekom Speedport router (`*.speedport.ip`), where `cs1`, `af11`, `af21` and
+`ef` timed out but `cs0` worked. The marking comes from the SSH client, not
+from the board, so any unmodified OpenSSH client on the same network is
+affected, while apps that do not set DSCP (e.g. phone SSH clients) are not.
+
+To confirm, compare a connection with and without the marking:
+
+```shell
+ssh -o IPQoS=none nixos@orangepi5b uptime   # works
+ssh -o IPQoS=ef   nixos@orangepi5b uptime   # hangs
+```
+
+Workaround on the client in `~/.ssh/config`. `IPQoS none` avoids the broken
+queue; the keepalives make a stalled connection fail after ~45 s instead of
+hanging forever:
+
+```text
+Host orangepi5b
+    IPQoS none
+    TCPKeepAlive yes
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+```
+
+The actual fix is on the router (disable WMM/QoS, or update its firmware) or
+on the link (connect the board over Ethernet). The
+`networking.networkmanager.wifi.powersave = false` setting in `common.nix`
+also helps, because brcmfmac's power save is what makes the Wi-Fi frame loss
+visible. After a rebuild, check with `ssh -o IPQoS=ef` whether the
+workaround is still needed.
+
+### Grow the root partition
+
+The `.img` is sized to its contents (roughly 5 GiB), not to the SD card or
+eMMC. The configuration in `hosts/orangepi5b/common.nix` grows partition 2
+and the ext4 filesystem to the full device on boot:
+
+```nix
+boot.growPartition = true;
+fileSystems."/".autoResize = true;
+```
+
+Both steps run on every boot and are no-ops once the partition fills the disk.
+
+Older images used `sdImage.expandOnBoot`, whose one-shot
+`expand-root-partition.service` only ran while `/nix-path-registration`
+existed. If such an image is still at ~5 GiB after the first boot, grow it
+manually from the running system:
+
+```shell
+root=$(findmnt -no SOURCE /)
+disk=$(lsblk -npo PKNAME "$root")
+sudo nix shell nixpkgs#cloud-utils nixpkgs#e2fsprogs -c bash -c \
+  'growpart "$1" "${2##*[!0-9]}" || true; resize2fs "$2"' _ "$disk" "$root"
+df -h /
+```
+
+`growpart` resizes the partition online and `resize2fs` grows the mounted
+ext4, so no reboot is needed. Partition 1 (`BOOT`, 16 MiB) is left alone.
 
 ## Features
 
@@ -545,8 +729,9 @@ Otherwise the configuration stays close to a stock NixOS installation:
 documentation, default packages, journald limits, swap and Nix GC are left at
 their NixOS defaults. Only board support (kernel, initramfs, device tree, CPU
 governor, firmware and U-Boot), the `nixos` user, SSH, the Nix flakes/command
-settings and Wi-Fi power save (see [SSH hangs or freezes over
-Wi-Fi](#ssh-hangs-or-freezes-over-wi-fi)) are set explicitly.
+settings and Wi-Fi power save (see
+[SSH hangs or freezes over Wi-Fi](#ssh-hangs-or-freezes-over-wi-fi)) are set
+explicitly.
 
 ### Not supported by mainline yet
 
@@ -554,84 +739,14 @@ Wi-Fi](#ssh-hangs-or-freezes-over-wi-fi)) are set explicitly.
 - The vendor RKNN-Toolkit2/librknnrt stack, which expects the vendor `rknpu`
   kernel driver rather than mainline `rocket`.
 
-## SSH hangs or freezes over Wi-Fi
-
-Symptom: `ssh` to the board hangs at `Connecting to ...` and times out, or an
-established session freezes, while `ping`, DNS and other traffic keep
-working. Other clients (phones, `nc`, `ping`) connect fine.
-
-The board is a Wi-Fi client, and OpenSSH marks interactive sessions with
-DSCP EF by default (`IPQoS ef`). Some routers drop or stall frames in
-certain DSCP classes on the way to a Wi-Fi client — this was observed with a
-Telekom Speedport router (`*.speedport.ip`), where `cs1`, `af11`, `af21` and
-`ef` timed out but `cs0` worked. The marking comes from the SSH client, not
-from the board, so any unmodified OpenSSH client on the same network is
-affected, while apps that do not set DSCP (e.g. phone SSH clients) are not.
-
-To confirm, compare a connection with and without the marking:
-
-```shell
-ssh -o IPQoS=none nixos@orangepi5b uptime   # works
-ssh -o IPQoS=ef   nixos@orangepi5b uptime   # hangs
-```
-
-Workaround on the client in `~/.ssh/config`. `IPQoS none` avoids the broken
-queue; the keepalives make a stalled connection fail after ~45 s instead of
-hanging forever:
-
-```text
-Host orangepi5b
-    IPQoS none
-    TCPKeepAlive yes
-    ServerAliveInterval 15
-    ServerAliveCountMax 3
-```
-
-The actual fix is on the router (disable WMM/QoS, or update its firmware) or
-on the link (connect the board over Ethernet). The
-`networking.networkmanager.wifi.powersave = false` setting in `common.nix`
-also helps, because brcmfmac's power save is what makes the Wi-Fi frame loss
-visible. After a rebuild, check with `ssh -o IPQoS=ef` whether the
-workaround is still needed.
-
-## Grow the root partition
-
-The `.img` is sized to its contents (roughly 5 GiB), not to the SD card or
-eMMC. The configuration in `hosts/orangepi5b/common.nix` grows partition 2
-and the ext4 filesystem to the full device on boot:
-
-```nix
-boot.growPartition = true;
-fileSystems."/".autoResize = true;
-```
-
-Both steps run on every boot and are no-ops once the partition fills the disk.
-
-Older images used `sdImage.expandOnBoot`, whose one-shot
-`expand-root-partition.service` only ran while `/nix-path-registration`
-existed. If such an image is still at ~5 GiB after the first boot, grow it
-manually from the running system:
-
-```shell
-root=$(findmnt -no SOURCE /)
-disk=$(lsblk -npo PKNAME "$root")
-sudo nix shell nixpkgs#cloud-utils nixpkgs#e2fsprogs -c bash -c \
-  'growpart "$1" "${2##*[!0-9]}" || true; resize2fs "$2"' _ "$disk" "$root"
-df -h /
-```
-
-`growpart` resizes the partition online and `resize2fs` grows the mounted
-ext4, so no reboot is needed. Partition 1 (`BOOT`, 16 MiB) is left alone.
-
 ## U-Boot
 
 U-Boot is built from the upstream release pinned in
 `hosts/orangepi5b/u-boot.nix` (currently v2026.10) for `aarch64`: natively on
 the board and cross-compiled on x86_64. The result is the combined
-`u-boot-rockchip.bin` image
-(idbloader + U-Boot FIT), written at sector 64 (32 KiB). The image keeps a
-32 MiB gap before the first partition (`firmwarePartitionOffset`) for it.
-`nix build .#uboot` builds just U-Boot.
+`u-boot-rockchip.bin` image (idbloader + U-Boot FIT), written at sector 64
+(32 KiB). The image keeps a 32 MiB gap before the first partition
+(`firmwarePartitionOffset`) for it. `nix build .#uboot` builds just U-Boot.
 
 Upstream has a device tree for the 5B but no defconfig, so
 `hosts/orangepi5b/u-boot/defconfig` is installed into the source tree before
@@ -648,11 +763,10 @@ The device tree is taken from the kernel source tree mirrored in U-Boot
 and already includes `&sdhci` in the SPL boot order, so eMMC boot works.
 
 To update U-Boot, bump `version` and `hash` in
-`hosts/orangepi5b/u-boot.nix`; see
-[U-Boot release](#u-boot-release) under [Updating](#updating) for the
-defconfig details.
+`hosts/orangepi5b/u-boot.nix`; see [U-Boot release](#u-boot-release) under
+[Updating](#updating) for the defconfig and deployment details.
 
-## Layout
+## Repository layout
 
 | File | Purpose |
 | --- | --- |
