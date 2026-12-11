@@ -1,16 +1,18 @@
 # NixOS on the Orange Pi 5B (RK3588S)
 
-Two NixOS images for the Orange Pi 5B, usable on SD or eMMC. The normal way to
-run this board is the same on any Linux build machine, `x86_64` or `aarch64`:
+Two NixOS images for the Orange Pi 5B, usable on SD or eMMC. The first image is
+built on any Linux build machine, `x86_64` or `aarch64`:
 
 1. build the image on the build machine;
 2. write it to the board's eMMC via maskrom;
-3. from then on, build updates on the build machine and push them to the board
-   over SSH.
+3. after the first boot, build updates on the board itself, or on another
+   machine and push them over SSH.
 
-The board itself runs `aarch64-linux`, but it never has to compile anything
-during normal maintenance. An `x86_64` machine cross-compiles; an `aarch64`
-machine builds natively.
+The board itself runs `aarch64-linux` and can build its own updates natively.
+Because the kernel, Mesa and the other large dependencies are stock packages,
+they normally come from the NixOS binary cache, so an on-board update is no
+longer a large local build. An `x86_64` machine can still cross-compile and
+push updates when you prefer to keep compilation off the board.
 
 The flake deliberately uses stock, cacheable nixpkgs packages wherever they
 provide the required functionality. Kernel, Mesa and the other large
@@ -29,7 +31,7 @@ means `x86_64` → `aarch64`.
 | | Build machine | Board |
 | --- | --- | --- |
 | Platform | `x86_64-linux` or `aarch64-linux` | `aarch64-linux` (RK3588S) |
-| Job | compiles images and updates | runs the result |
+| Job | builds the image; optionally builds updates | runs the result; can build updates natively |
 | Config on x86_64 | `orangepi5b-<profile>-cross` | — |
 | Config on aarch64 | `orangepi5b-<profile>` | `orangepi5b-<profile>` |
 | Image output | `nix build .#server` / `.#full` | — |
@@ -65,16 +67,24 @@ needs an `aarch64` builder.
 
 ```text
 build machine ── nix build .#server ──▶ image ── rkdeveloptool ──▶ eMMC
-      │                                                             │
-      └──────── nixos-rebuild --target-host root@orangepi5b ────────┘
-              (build on the build machine, copy, activate)
+                                                                     │
+                                                              first boot
+                                                                     │
+                        ┌────────────────────────────────────────────┘
+                        ▼
+          board: sudo nixos-rebuild switch --flake .#orangepi5b-server
+          (native update; stock packages normally come from the cache)
+
+      optional: build machine ── nixos-rebuild switch --target-host ... ──▶ board
+                (build on the build machine, copy, activate)
 ```
 
 1. [Build the image](#step-1-build-the-image-on-the-build-machine) on the
    build machine.
 2. [Flash it to eMMC](#step-2-flash-the-emmc-maskrom).
 3. [Boot and log in](#step-3-first-boot).
-4. [Deploy updates from the build machine](#step-4-update-from-the-build-machine).
+4. [Update the board](#step-4-update-the-board) on the board itself or from a
+   build machine.
 
 ## Before you start
 
@@ -244,17 +254,47 @@ sudo nixos-rebuild switch --flake .#orangepi5b-full
 # server image: .#orangepi5b-server
 ```
 
-That one build happens on the board, but after it succeeds all further updates
-can come from the build machine. Once key login works, set
-`services.openssh.settings.PasswordAuthentication = false` and switch again.
+That one build happens on the board. Once key login works, set
+`services.openssh.settings.PasswordAuthentication = false` and switch again;
+from then on use [Step 4](#step-4-update-the-board).
 
 The server image puts `nixos` in `wheel` and `networkmanager`; the full image
 adds `video`, `render` and `audio`.
 
-## Step 4: Update from the build machine
+## Step 4: Update the board
 
-This is the normal maintenance loop. In the flake root, use the attribute that
-matches the machine doing the build:
+After the first boot there are two update paths. Building on the board is the
+simplest for typical changes now that the kernel and Mesa are stock and
+cacheable; building on a separate machine is still useful when you want to keep
+compilation off the board.
+
+### Option A: Build on the board (recommended)
+
+Copy or clone the flake to the board, then run its native configuration there:
+
+```shell
+sudo nixos-rebuild switch --flake .#orangepi5b-server
+# or
+sudo nixos-rebuild switch --flake .#orangepi5b-full
+```
+
+This avoids a cross build entirely, along with the cross toolchain, the
+`trusted-users` requirement and the `x86_64 -> aarch64` `rkmon` workaround.
+Kernel, Mesa and most other packages are stock, so unchanged store paths and
+the binary cache cover almost everything. U-Boot is only built for images, not
+by `nixos-rebuild`.
+
+From another machine you can also ask the board to do the build:
+
+```shell
+nixos-rebuild switch --flake .#orangepi5b-full \
+  --target-host root@orangepi5b \
+  --build-host root@orangepi5b
+```
+
+### Option B: Build on another machine and push
+
+Use the attribute that matches the machine doing the build:
 
 ```shell
 # x86_64-linux build machine
@@ -272,6 +312,9 @@ closure over SSH, and activates it on the board. No compiler runs on the
 board. On a non-NixOS build machine, prefix the command with
 `nix run nixpkgs#nixos-rebuild --`.
 
+Cross-building is still an option, but for ordinary configuration changes
+Option A avoids the cross build completely.
+
 For kernel or initrd changes, use `boot` instead of `switch` and reboot when
 convenient; `switch` also works, but the running kernel stays in use until the
 next reboot.
@@ -279,10 +322,10 @@ next reboot.
 After editing the configuration, just run the same command again; there is no
 separate install step.
 
-### Deploy as the unprivileged user
+### Deploy from a build machine as the unprivileged user
 
-If you added `nix.settings.trusted-users = [ "@wheel" ]` and a key for `nixos`,
-use the same attribute as above (the example shows `x86_64`):
+For Option B, if you added `nix.settings.trusted-users = [ "@wheel" ]` and a
+key for `nixos`, use the same attribute as above (the example shows `x86_64`):
 
 ```shell
 nixos-rebuild switch --flake .#orangepi5b-server-cross \
@@ -309,8 +352,8 @@ deliberate reflashes; see [U-Boot release](#u-boot-release).
 
 ## Other ways to install and deploy
 
-The path above is the recommended one. The following options exist for testing,
-fallbacks and special cases.
+The update paths above are the recommended ones. The following options exist
+for testing, fallbacks and special cases.
 
 ### Use an SD card instead of eMMC
 
@@ -331,33 +374,6 @@ maskrom flashing to eMMC is simpler than bootstrapping from SD.
 > Keep in mind that the image uses the root label `NIXOS_SD`. If you leave an
 > identical SD card inserted next to the eMMC, the label is ambiguous; only
 > use an SD rescue image with a different label, or use maskrom to recover.
-
-### Build on the board
-
-If a package does not cross-compile from `x86_64`, or you want to use the board
-itself as the builder, let it build its native configuration. From another
-machine:
-
-```shell
-nixos-rebuild switch --flake .#orangepi5b-full \
-  --target-host root@orangepi5b \
-  --build-host root@orangepi5b
-```
-
-Or log in to the board, enter the flake directory, and run it there (clone or
-copy the flake to the board first):
-
-```shell
-sudo nixos-rebuild switch --flake .#orangepi5b-full
-# or
-sudo nixos-rebuild switch --flake .#orangepi5b-server
-```
-
-This avoids the cross toolchain and the `trusted-users` requirement, but the
-RK3588 does the work (unchanged store paths are still reused). Because the
-kernel and Mesa are stock nixpkgs packages, they normally come from the binary
-cache; an on-board rebuild is much cheaper than the earlier custom Mesa/kernel
-builds. U-Boot is only built for images, not by `nixos-rebuild`.
 
 ## Use this flake in your own configuration
 
@@ -502,13 +518,13 @@ nix flake update orangepi5b-flake
 Because `nixpkgs` usually follows `orangepi5b-flake/nixpkgs`, this also moves
 your flake to the nixpkgs revision pinned here. Commit the resulting
 `flake.lock`, rebuild the image if you need a new install medium, and deploy to
-the board as in [Step 4](#step-4-update-from-the-build-machine).
+the board as in [Step 4](#step-4-update-the-board).
 
 ## Updating
 
 Everything the board boots is pinned, so updates are deliberate. `flake.lock`
-pins nixpkgs; the U-Boot release and the vendor Wi-Fi/Bluetooth firmware are
-pinned in the source tree.
+pins nixpkgs, which also selects the U-Boot and kernel versions; the vendor
+Wi-Fi/Bluetooth firmware is pinned in the source tree.
 
 ### nixpkgs, kernel and linux-firmware
 
