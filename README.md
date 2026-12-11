@@ -27,7 +27,15 @@ RKNN-Toolkit2/librknnrt stack.
 
 Personal settings, including SSH keys, go in `hosts/orangepi5b/local.nix`. It is
 imported by both profiles, applies to images and on-board rebuilds, and is empty
-by default. Keep it tracked, since flakes ignore untracked files.
+by default. Flakes only see files tracked by git; this one already is, so
+editing it is enough. If you create or restore it, stage and commit it:
+
+```shell
+git add hosts/orangepi5b/local.nix
+git commit -m "add personal board settings"
+```
+
+The commit matters when another checkout builds the flake, such as the board.
 
 The stock image logs in as `nixos` with password `nixos`; `root` has no
 password. Add keys before building if you want SSH from the first boot:

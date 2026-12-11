@@ -5,8 +5,8 @@
 # `nixos-rebuild switch` on the board. It is intentionally empty, so a stock
 # checkout builds exactly like the published images until you edit it.
 #
-# Keep this file in the git index. Nix flakes only see files tracked by git,
-# so an untracked copy is silently ignored during evaluation.
+# Keep this file tracked by git (`git add hosts/orangepi5b/local.nix`). Nix
+# flakes only see tracked files, so an untracked copy is silently ignored.
 #
 # The exported `nixosModules`/`lib.mkSystem` outputs do not include this file;
 # derivative flakes put their own settings in their `extraModules` instead.
