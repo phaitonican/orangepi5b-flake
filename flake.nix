@@ -22,9 +22,11 @@
       # x86_64 build tools (which it cannot run).
       hostSystem = "aarch64-linux";
 
-      # The SD-card images are cross-compiled on a normal x86_64 machine, so
-      # no emulation or second build machine is needed. This only applies to
-      # the `packages` outputs; `nixosConfigurations` stays native.
+      # The build machine for the `*-cross` configurations and for
+      # `packages.x86_64-linux`. The images also build natively on any
+      # `aarch64-linux` machine via `packages.aarch64-linux`; x86_64 is not
+      # required. This only applies to the `packages` outputs;
+      # `nixosConfigurations` stays native.
       imageBuildSystem = "x86_64-linux";
 
       systems = [
@@ -141,8 +143,8 @@
           name: config: lib.nameValuePair "orangepi5b-${name}-cross" config
         ) configsFor.${imageBuildSystem};
 
-      # On x86_64-linux, `nix build .#server` selects the cross-compiled image.
-      # On the board, the same attributes build the image natively. `uboot`
+      # `nix build .#server` selects the cross-compiled image on x86_64-linux
+      # and the native image on aarch64-linux (including the board). `uboot`
       # comes from the same config option that the images use.
       packages = lib.genAttrs systems (
         system:

@@ -1,65 +1,80 @@
 # NixOS on the Orange Pi 5B (RK3588S)
 
 Two NixOS images for the Orange Pi 5B, usable on SD or eMMC. The normal way to
-run this board is:
+run this board is the same on any Linux build machine, `x86_64` or `aarch64`:
 
-1. build the image on an `x86_64-linux` machine (cross-compiled, no emulation);
+1. build the image on the build machine;
 2. write it to the board's eMMC via maskrom;
-3. from then on, build updates on the PC and push them to the board over SSH.
+3. from then on, build updates on the build machine and push them to the board
+   over SSH.
 
 The board itself runs `aarch64-linux`, but it never has to compile anything
-during normal maintenance.
+during normal maintenance. An `x86_64` machine cross-compiles; an `aarch64`
+machine builds natively.
 
 ## The architecture in one minute
 
+`x86_64` is not a requirement. Use an `x86_64-linux` or `aarch64-linux` build
+machine; only the attribute you deploy differs. "Cross" here specifically
+means `x86_64` → `aarch64`.
+
 | | Build machine | Board |
 | --- | --- | --- |
-| Platform | `x86_64-linux` (normal PC) | `aarch64-linux` (RK3588S) |
+| Platform | `x86_64-linux` or `aarch64-linux` | `aarch64-linux` (RK3588S) |
 | Job | compiles images and updates | runs the result |
-| Flake attribute | `orangepi5b-<profile>-cross` | `orangepi5b-<profile>` |
+| Config on x86_64 | `orangepi5b-<profile>-cross` | — |
+| Config on aarch64 | `orangepi5b-<profile>` | `orangepi5b-<profile>` |
 | Image output | `nix build .#server` / `.#full` | — |
 
 Every profile exists twice:
 
 - **`orangepi5b-server` / `orangepi5b-full`** are native `aarch64-linux`
-  configurations. Build these on the board or on another ARM machine.
+  configurations. Build these on an `aarch64` machine or on the board.
 - **`orangepi5b-server-cross` / `orangepi5b-full-cross`** are the same systems
-  with `buildPlatform = x86_64-linux`. Build these on your PC.
+  with `buildPlatform = x86_64-linux`. Build these on an `x86_64` machine.
 
-The `packages` outputs select the right one automatically: on `x86_64-linux`,
-`nix build .#server` uses the cross build; on the board, the same command uses
-the native build.
+The `packages` outputs select the right one automatically for the machine
+running the build: `nix build .#server` is the cross build on `x86_64-linux`
+and the native build on `aarch64-linux`.
 
-**Do not mix them.** Building a `-cross` configuration on the board asks an ARM
-machine to run an x86_64 toolchain, and building a native configuration on the
-PC needs an aarch64 builder. Pair the attribute with the machine that does the
-build:
+An `aarch64` build machine follows exactly the same workflow: build the image
+there, then push updates to the board. The build is native, so no cross
+toolchain is involved; only the attribute name loses the `-cross` suffix.
+
+**Do not mix them.** Pair the attribute with the machine that does the build:
 
 | Build runs on | Use |
 | --- | --- |
-| x86_64 PC | `orangepi5b-<profile>-cross` |
+| `x86_64-linux` | `orangepi5b-<profile>-cross` |
+| `aarch64-linux` | `orangepi5b-<profile>` |
 | the board | `orangepi5b-<profile>` |
-| another aarch64 machine | `orangepi5b-<profile>` |
+
+Using a `-cross` configuration on an `aarch64` machine asks it to build and run
+`x86_64-linux` build tools, and building a native configuration on `x86_64`
+needs an `aarch64` builder.
 
 ## The workflow at a glance
 
 ```text
-x86_64 PC ── nix build .#server ──▶ image ── rkdeveloptool ──▶ eMMC
-     │                                                          │
-     └──────── nixos-rebuild --target-host root@orangepi5b ─────┘
-                 (build on the PC, copy, activate)
+build machine ── nix build .#server ──▶ image ── rkdeveloptool ──▶ eMMC
+      │                                                             │
+      └──────── nixos-rebuild --target-host root@orangepi5b ────────┘
+              (build on the build machine, copy, activate)
 ```
 
-1. [Build the image](#step-1-build-the-image-on-the-pc) on the PC.
+1. [Build the image](#step-1-build-the-image-on-the-build-machine) on the
+   build machine.
 2. [Flash it to eMMC](#step-2-flash-the-emmc-maskrom).
 3. [Boot and log in](#step-3-first-boot).
-4. [Deploy updates from the PC](#step-4-update-from-the-pc).
+4. [Deploy updates from the build machine](#step-4-update-from-the-build-machine).
 
 ## Before you start
 
 You need:
 
-- an `x86_64-linux` machine with Nix and flakes enabled;
+- a Linux build machine with Nix and flakes enabled: `x86_64-linux` or
+  `aarch64-linux` (the deploy examples show `x86_64`; on `aarch64`, use the
+  plain attribute names instead of `-cross`);
 - an Orange Pi 5B with eMMC;
 - a USB-C data cable and access to the maskrom button for the first flash;
 - a USB-TTL serial adapter (strongly recommended for the first boot and for
@@ -75,7 +90,7 @@ Choose a profile:
 Both profiles share `hosts/orangepi5b/common.nix`; only the profile module
 differs (`server.nix` or `full.nix`).
 
-## Step 1: Build the image on the PC
+## Step 1: Build the image on the build machine
 
 ```shell
 cd /path/to/orangepi5b-flake
@@ -87,8 +102,9 @@ nix build .#server --out-link result-server
 nix build .#full --out-link result-full
 ```
 
-On `x86_64-linux`, these commands select the cross-compiled configurations.
-The images are written to:
+These commands work on both build architectures. On `x86_64-linux` they select
+the cross-compiled configurations; on `aarch64-linux` they build the native
+ones. The images are written to:
 
 ```text
 result-server/sd-image/nixos-image-sd-card-server-*.img
@@ -108,9 +124,9 @@ nix develop
 ### Optional: personalize before flashing
 
 The stock image creates a user `nixos` with password `nixos` and trusts no SSH
-keys. If you want to deploy from the PC immediately after the first boot, add
-your key (and optionally `trusted-users`) to the configuration before building
-the image.
+keys. If you want to deploy from the build machine immediately after the first
+boot, add your key (and optionally `trusted-users`) to the configuration before
+building the image.
 
 For example, in a local module:
 
@@ -148,8 +164,8 @@ cd /path/to/orangepi5b-flake
 nix develop
 ```
 
-1. Power off the board, connect the USB-C port to your PC, hold the maskrom
-   button, then apply power.
+1. Power off the board, connect the USB-C port to your build machine, hold the
+   maskrom button, then apply power.
 2. Verify maskrom mode:
 
    ```shell
@@ -221,25 +237,32 @@ sudo nixos-rebuild switch --flake .#orangepi5b-full
 ```
 
 That one build happens on the board, but after it succeeds all further updates
-can come from the PC. Once key login works, set
+can come from the build machine. Once key login works, set
 `services.openssh.settings.PasswordAuthentication = false` and switch again.
 
 The server image puts `nixos` in `wheel` and `networkmanager`; the full image
 adds `video`, `render` and `audio`.
 
-## Step 4: Update from the PC
+## Step 4: Update from the build machine
 
-This is the normal maintenance loop. On the PC, in the flake root:
+This is the normal maintenance loop. In the flake root, use the attribute that
+matches the machine doing the build:
 
 ```shell
+# x86_64-linux build machine
 nixos-rebuild switch --flake .#orangepi5b-server-cross \
+  --target-host root@orangepi5b
+
+# aarch64-linux build machine (e.g. another ARM server)
+nixos-rebuild switch --flake .#orangepi5b-server \
   --target-host root@orangepi5b
 ```
 
-Use `.#orangepi5b-full-cross` for the full image. `nixos-rebuild` builds the
-system locally on the PC, copies the closure over SSH, and activates it on the
-board. No compiler or cross toolchain runs on the board. On a non-NixOS build
-machine, prefix the command with `nix run nixpkgs#nixos-rebuild --`.
+Use `.#orangepi5b-full-cross` / `.#orangepi5b-full` for the full image.
+`nixos-rebuild` builds the system locally on the build machine, copies the
+closure over SSH, and activates it on the board. No compiler runs on the
+board. On a non-NixOS build machine, prefix the command with
+`nix run nixpkgs#nixos-rebuild --`.
 
 For kernel or initrd changes, use `boot` instead of `switch` and reboot when
 convenient; `switch` also works, but the running kernel stays in use until the
@@ -250,7 +273,8 @@ separate install step.
 
 ### Deploy as the unprivileged user
 
-If you added `nix.settings.trusted-users = [ "@wheel" ]` and a key for `nixos`:
+If you added `nix.settings.trusted-users = [ "@wheel" ]` and a key for `nixos`,
+use the same attribute as above (the example shows `x86_64`):
 
 ```shell
 nixos-rebuild switch --flake .#orangepi5b-server-cross \
@@ -302,8 +326,9 @@ maskrom flashing to eMMC is simpler than bootstrapping from SD.
 
 ### Build on the board
 
-If you have no x86_64 machine, or a package does not cross-compile, let the
-board build its native configuration. From the PC:
+If a package does not cross-compile from `x86_64`, or you want to use the board
+itself as the builder, let it build its native configuration. From another
+machine:
 
 ```shell
 nixos-rebuild switch --flake .#orangepi5b-full \
@@ -322,17 +347,7 @@ sudo nixos-rebuild switch --flake .#orangepi5b-server
 
 This avoids the cross toolchain and the `trusted-users` requirement, but the
 RK3588 does the work (unchanged store paths are still reused). Expect kernel
-and Mesa builds to be much slower than on the PC.
-
-### Build on another aarch64 machine
-
-On an `aarch64-linux` builder, the plain `orangepi5b-<profile>` configurations
-are native. Build or deploy them the same way as on the board:
-
-```shell
-nixos-rebuild switch --flake .#orangepi5b-full \
-  --target-host root@orangepi5b
-```
+and Mesa builds to be much slower than on a normal build machine.
 
 ## Use this flake in your own configuration
 
@@ -392,6 +407,10 @@ from a private flake that contains your keys, hostname and packages. Use
 }
 ```
 
+The example assumes an `x86_64` build machine. On an `aarch64` machine, use
+`my-board` for both building and deploying, and expose the image as
+`packages.aarch64-linux.image = board.config.system.build.sdImage;`.
+
 `lib.mkSystem` includes `common.nix`, the platform settings and the matching
 U-Boot build. It appends `extraModules` after the profile, so the kernel,
 Wi-Fi/Bluetooth patch, SD-image assembly and common services stay in sync
@@ -423,14 +442,17 @@ Put your board-specific overrides in `hosts/my-board.nix`:
 Build or switch with your own names:
 
 ```shell
-# Cross-compiled image on x86_64
+# Image on an x86_64 build machine (cross) or aarch64 machine (native)
 nix build .#image --out-link result
 
-# Native switch on the board
-sudo nixos-rebuild switch --flake .#my-board
-
-# Cross-build on x86_64 and push over SSH
+# x86_64 build machine: cross-build and push over SSH
 nixos-rebuild switch --flake .#my-board-cross --target-host root@my-board
+
+# aarch64 build machine: native build and push over SSH
+nixos-rebuild switch --flake .#my-board --target-host root@my-board
+
+# Native switch on the board itself
+sudo nixos-rebuild switch --flake .#my-board
 ```
 
 If you only need a native configuration, the self-contained
@@ -470,7 +492,7 @@ nix flake update orangepi5b-flake
 Because `nixpkgs` usually follows `orangepi5b-flake/nixpkgs`, this also moves
 your flake to the nixpkgs revision pinned here. Commit the resulting
 `flake.lock`, rebuild the image if you need a new install medium, and deploy to
-the board as in [Step 4](#step-4-update-from-the-pc).
+the board as in [Step 4](#step-4-update-from-the-build-machine).
 
 ## Updating
 
@@ -499,10 +521,16 @@ nix build .#server --out-link result-server
 nix build .#full --out-link result-full
 ```
 
-Then deploy the updated lock file with the matching cross configuration:
+Then deploy the updated lock file with the matching configuration for your
+build machine:
 
 ```shell
+# x86_64-linux
 nixos-rebuild switch --flake .#orangepi5b-full-cross \
+  --target-host root@orangepi5b
+
+# aarch64-linux
+nixos-rebuild switch --flake .#orangepi5b-full \
   --target-host root@orangepi5b
 ```
 
@@ -743,7 +771,8 @@ explicitly.
 
 U-Boot is built from the upstream release pinned in
 `hosts/orangepi5b/u-boot.nix` (currently v2026.10) for `aarch64`: natively on
-the board and cross-compiled on x86_64. The result is the combined
+an `aarch64` machine (including the board) and cross-compiled on `x86_64`. The
+result is the combined
 `u-boot-rockchip.bin` image (idbloader + U-Boot FIT), written at sector 64
 (32 KiB). The image keeps a 32 MiB gap before the first partition
 (`firmwarePartitionOffset`) for it. `nix build .#uboot` builds just U-Boot.
