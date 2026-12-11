@@ -25,6 +25,12 @@ RKNN-Toolkit2/librknnrt stack.
 
 ## Build the image
 
+If you intend to log in or deploy over SSH right after flashing, set up your
+keys in `hosts/orangepi5b/local.nix` *before* building: the stock image only
+allows password login as `nixos`, and `--target-host root@...` needs a root
+key. See [Personalize before flashing](#personalize-before-flashing-optional) and
+[SSH access and deployment keys](#ssh-access-and-deployment-keys).
+
 ```shell
 nix build .#server --out-link result-server
 nix build .#full --out-link result-full
@@ -55,9 +61,9 @@ default, so a stock checkout behaves exactly like the published images until
 you edit it; it contains commented examples for keys, hostname and packages.
 Keep it tracked by git, because flakes ignore untracked files.
 
-If you want to log in over SSH right after the first boot, add your key there
-before building. See [SSH access and deployment
-keys](#ssh-access-and-deployment-keys) for the exact snippets.
+If you want SSH access right after the first boot, add your key there before
+building. [SSH access and deployment keys](#ssh-access-and-deployment-keys)
+has the exact snippets, including the root key that `--target-host` uses.
 
 ## Flash the eMMC (maskrom)
 
