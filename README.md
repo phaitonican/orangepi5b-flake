@@ -112,23 +112,21 @@ no password and only becomes reachable once you add a root key. Keys belong in
 `hosts/orangepi5b/local.nix`, whether you edit it before flashing or on the
 board followed by a rebuild.
 
-Deploy as root by adding a root key:
-
-```nix
-users.users.root.openssh.authorizedKeys.keys = [
-  "ssh-ed25519 AAAA... you@example"
-];
-```
-
-Or deploy as the unprivileged `nixos` user by adding a key for it and letting
-the Nix daemon trust `wheel`:
+For interactive logins, add a key for the unprivileged user:
 
 ```nix
 users.users.${config.orangepi5b.username}.openssh.authorizedKeys.keys = [
   "ssh-ed25519 AAAA... you@example"
 ];
+```
 
-nix.settings.trusted-users = [ "@wheel" ];
+Deploying with `--target-host` connects as the user in the target, and the
+commands below use `root@`, so add a root key as well:
+
+```nix
+users.users.root.openssh.authorizedKeys.keys = [
+  "ssh-ed25519 AAAA... you@example"
+];
 ```
 
 If you did not add keys before flashing, put this repository on the board, add
@@ -138,10 +136,6 @@ them in `hosts/orangepi5b/local.nix` and rebuild once:
 sudo nixos-rebuild switch --flake .#orangepi5b-full
 # server image: .#orangepi5b-server
 ```
-
-The root key is used by `--target-host root@...`; the user key plus
-`trusted-users` is used by `--target-host nixos@... --elevate sudo` (see
-[Update the board](#update-the-board)).
 
 Once key login works, set
 `services.openssh.settings.PasswordAuthentication = false` in
@@ -191,14 +185,6 @@ nixos-rebuild switch --flake .#orangepi5b-server \
 Use `.#orangepi5b-full-cross` / `.#orangepi5b-full` for the full image. On a
 non-NixOS build machine, prefix the command with
 `nix run nixpkgs#nixos-rebuild --`.
-
-To deploy as the unprivileged `nixos` user (with `trusted-users` set):
-
-```shell
-nixos-rebuild switch --flake .#orangepi5b-server-cross \
-  --target-host nixos@orangepi5b \
-  --elevate sudo --ask-elevate-password
-```
 
 For kernel or initrd changes, use `boot` instead of `switch` and reboot when
 convenient.
