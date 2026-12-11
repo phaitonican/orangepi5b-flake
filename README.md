@@ -12,6 +12,14 @@ The board itself runs `aarch64-linux`, but it never has to compile anything
 during normal maintenance. An `x86_64` machine cross-compiles; an `aarch64`
 machine builds natively.
 
+The flake deliberately uses stock, cacheable nixpkgs packages wherever they
+provide the required functionality. Kernel, Mesa and the other large
+dependencies come from the NixOS binary cache. The remaining local work is
+U-Boot (upstream has no Orange Pi 5B defconfig), a small DTB overlay, and the
+`rkmon` cross-compile workaround on `x86_64`. The vendor Wi-Fi/Bluetooth
+firmware is fetched, not compiled, and the device-tree changes are an overlay
+rather than a kernel patch, so the kernel stays stock too.
+
 ## The architecture in one minute
 
 `x86_64` is not a requirement. Use an `x86_64-linux` or `aarch64-linux` build
@@ -346,8 +354,10 @@ sudo nixos-rebuild switch --flake .#orangepi5b-server
 ```
 
 This avoids the cross toolchain and the `trusted-users` requirement, but the
-RK3588 does the work (unchanged store paths are still reused). Expect kernel
-and Mesa builds to be much slower than on a normal build machine.
+RK3588 does the work (unchanged store paths are still reused). Because the
+kernel and Mesa are stock nixpkgs packages, they normally come from the binary
+cache; an on-board rebuild is much cheaper than the earlier custom Mesa/kernel
+builds. U-Boot is only built for images, not by `nixos-rebuild`.
 
 ## Use this flake in your own configuration
 
@@ -502,8 +512,9 @@ pinned in the source tree.
 
 ### nixpkgs, kernel and linux-firmware
 
-The kernel is `pkgs.linuxPackages_latest` from nixpkgs, so updating the
-`nixpkgs` input also updates the kernel, Mesa and `linux-firmware`:
+The kernel is `pkgs.linuxPackages_latest` and Mesa is the stock `pkgs.mesa`
+from nixpkgs, so updating the `nixpkgs` input also updates the kernel, Mesa and
+`linux-firmware`:
 
 ```shell
 # Update every input
@@ -534,17 +545,19 @@ nixos-rebuild switch --flake .#orangepi5b-full \
   --target-host root@orangepi5b
 ```
 
-A kernel bump can change the context of the Wi-Fi/Bluetooth device-tree patch
-in `hosts/orangepi5b/patches/`. If it no longer applies, refresh it against the
-new kernel source and rebuild.
+A kernel bump can change the labels or nodes that the Wi-Fi/Bluetooth
+device-tree overlay in `hosts/orangepi5b/overlays/` expects. If the overlay no
+longer applies, update it against the new kernel device tree and rebuild; the
+kernel itself is not rebuilt.
 
 ### U-Boot release
 
-The U-Boot `version` and source `hash` are pinned in
-`hosts/orangepi5b/u-boot.nix`. Bump `version`, then build; a stale hash makes
-the build fail with the correct one, which you can copy in:
+U-Boot uses the version and source already packaged by nixpkgs; there is no
+separate source pin in this repository. Update it together with everything
+else via the `nixpkgs` input, then build it to catch defconfig/Kconfig drift:
 
 ```shell
+nix flake update nixpkgs
 nix build .#uboot
 ```
 
@@ -679,14 +692,14 @@ below summarize their effects.
 ### Wi-Fi and Bluetooth (both images)
 
 The BCM43752/AP6275P enumerates over PCIe on the latest kernel, but the
-upstream device tree does not describe it yet. The patch in
-`hosts/orangepi5b/patches/` adds:
+upstream device tree does not describe it yet. The overlay in
+`hosts/orangepi5b/overlays/` adds:
 
 - the Wi-Fi node on PCIe;
 - the Bluetooth node on UART9 with hardware flow control.
 
-It is applied via `boot.kernelPatches`, so the kernel's DTB includes both
-nodes.
+It is applied via `hardware.deviceTree.overlays`, so only the DTB is rebuilt
+with both nodes; the kernel package stays stock and cacheable.
 
 `linux-firmware` does not ship the module's firmware yet, so the vendor files
 are pinned from `orangepi-xunlong/firmware`:
@@ -726,10 +739,10 @@ described by the kernel/DT.
   `rkvdec` block is not described by the current mainline device tree yet.
 - **`rkmon`**, a GPU/NPU/VPU/RGA/thermal monitor for RK3588.
 
-The full profile overrides Mesa to build only `panfrost` (GPU) and `rocket`
-(NPU), so the full Mesa driver set and software rasterisers are not dragged
-in (Mesa still links `libLLVM`). If Panfrost ever fails to probe, add
-`"llvmpipe"` to `galliumDrivers` in `hosts/orangepi5b/full.nix` as a fallback.
+The full profile uses stock Mesa, which already includes the `panfrost` (GPU)
+and `rocket` (NPU) Gallium drivers, the `panfrost` Vulkan driver and Teflon.
+There is no custom Mesa build, so the normal NixOS cache can provide Mesa
+instead of compiling it on the board.
 
 After booting the full image, check the devices with:
 
@@ -769,10 +782,9 @@ explicitly.
 
 ## U-Boot
 
-U-Boot is built from the upstream release pinned in
-`hosts/orangepi5b/u-boot.nix` (currently v2026.10) for `aarch64`: natively on
-an `aarch64` machine (including the board) and cross-compiled on `x86_64`. The
-result is the combined
+U-Boot is built from the release packaged by nixpkgs for `aarch64`: natively
+on an `aarch64` machine (including the board) and cross-compiled on `x86_64`.
+The result is the combined
 `u-boot-rockchip.bin` image (idbloader + U-Boot FIT), written at sector 64
 (32 KiB). The image keeps a 32 MiB gap before the first partition
 (`firmwarePartitionOffset`) for it. `nix build .#uboot` builds just U-Boot.
@@ -791,9 +803,9 @@ The device tree is taken from the kernel source tree mirrored in U-Boot
 (`dts/upstream/`); the generic `rk3588s-u-boot.dtsi` is applied automatically
 and already includes `&sdhci` in the SPL boot order, so eMMC boot works.
 
-To update U-Boot, bump `version` and `hash` in
-`hosts/orangepi5b/u-boot.nix`; see [U-Boot release](#u-boot-release) under
-[Updating](#updating) for the defconfig and deployment details.
+To update U-Boot, update the `nixpkgs` input and run `nix build .#uboot`; see
+[U-Boot release](#u-boot-release) under [Updating](#updating) for the defconfig
+and deployment details.
 
 ## Repository layout
 
@@ -806,9 +818,9 @@ To update U-Boot, bump `version` and `hash` in
 | `hosts/orangepi5b/common.nix` | Shared kernel, boot, storage, users, services, SD-image assembly |
 | `hosts/orangepi5b/server.nix` | Minimal server profile |
 | `hosts/orangepi5b/full.nix` | GPU/NPU/media profile |
-| `hosts/orangepi5b/u-boot.nix` | U-Boot built from upstream, with the 5B defconfig |
+| `hosts/orangepi5b/u-boot.nix` | nixpkgs' Rockchip U-Boot with the 5B defconfig |
 | `hosts/orangepi5b/u-boot/defconfig` | U-Boot config for the 5B (upstream has none) |
-| `hosts/orangepi5b/patches/` | Kernel patches applied via `boot.kernelPatches` (5B Wi-Fi/Bluetooth DT) |
+| `hosts/orangepi5b/overlays/` | Device-tree overlay for the 5B Wi-Fi/Bluetooth nodes |
 
 ## License
 

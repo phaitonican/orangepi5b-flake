@@ -1,9 +1,10 @@
 name: Image
 
 # The regular Check workflow only evaluates the flake and builds U-Boot. A
-# full image build is where a stale `linuxPackages_latest` kernel patch, the
-# full profile's Mesa/rkmon overrides, or a broken cross-compilation shows up,
-# so build both images on a schedule (and on demand).
+# full image build is where a device-tree overlay that no longer matches the
+# current kernel, the rkmon cross-compile override, or a broken
+# cross-compilation shows up, so build both images on a schedule (and on
+# demand).
 on:
   schedule:
     - cron: "0 4 * * 0"

@@ -54,16 +54,6 @@ in
     # eMMC driver.
     kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
 
-    # Wi-Fi and Bluetooth on the 5B are not described by the upstream device
-    # tree yet. The patch only touches rk3588s-orangepi-5b.dts, so the kernel
-    # rebuilds its DTB with the AP6275P nodes included.
-    kernelPatches = [
-      {
-        name = "orangepi-5b-wifi-bluetooth";
-        patch = ./patches/0001-arm64-dts-rockchip-Enable-Wi-Fi-and-Bluetooth-on-Ora.patch;
-      }
-    ];
-
     kernelParams = [
       "rootwait"
       "earlycon" # early serial output on the 3-pin UART header
@@ -72,8 +62,8 @@ in
       "console=tty1" # HDMI, harmless on a headless box
     ];
 
-    # The Broadcom WiFi/Bluetooth modules are loaded ahead of mainline DT
-    # support, so the software stack is complete when the radio is described.
+    # The device-tree overlay above describes the radio; load the Broadcom
+    # WiFi/Bluetooth stack so userspace has it ready at boot.
     kernelModules = [
       "brcmfmac"
       "brcmutil"
@@ -121,6 +111,19 @@ in
     deviceTree = {
       enable = lib.mkDefault true;
       name = lib.mkDefault "rockchip/rk3588s-orangepi-5b.dtb";
+
+      # Wi-Fi and Bluetooth on the 5B are not described by the upstream device
+      # tree yet. Applying an overlay to the stock kernel DTB adds the AP6275P
+      # nodes without rebuilding the kernel, so the cached nixpkgs kernel can
+      # be used. This only compiles a DTB at image/system build time.
+      overlays = [
+        {
+          name = "orangepi-5b-wifi-bluetooth";
+          # apply_overlays.py matches this as a substring of the DTB path.
+          filter = "rk3588s-orangepi-5b.dtb";
+          dtsFile = ./overlays/orangepi-5b-wifi-bt.dts;
+        }
+      ];
     };
 
     # WiFi/Bluetooth stack is enabled in software for both profiles. The

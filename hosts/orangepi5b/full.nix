@@ -6,21 +6,26 @@
 }:
 
 let
-  # rkmon's upstream ldflags force a static external link, which fails when
-  # cross-compiling because the static aarch64 libc/pthread are not available.
-  # It is pure Go, so use the internal linker instead and set the version
-  # metadata explicitly rather than filtering nixpkgs' flag list.
-  rkmon = pkgs.rkmon.overrideAttrs (old: {
-    env = (old.env or { }) // {
-      CGO_ENABLED = "0";
-    };
-    ldflags = [
-      "-s"
-      "-w"
-      "-X=main.Version=${old.version or "unknown"}"
-      "-X=main.GitSHA=${old.src.rev or ""}"
-    ];
-  });
+  # Use nixpkgs' rkmon unchanged whenever the build runs on the target
+  # platform (including the board itself), so it can come from the binary
+  # cache. Its upstream ldflags force a static external link, which fails
+  # when cross-compiling because the static aarch64 libc/pthread are not
+  # available; only the x86_64 -> aarch64 build needs the internal linker.
+  rkmon =
+    if pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform then
+      pkgs.rkmon
+    else
+      pkgs.rkmon.overrideAttrs (old: {
+        env = (old.env or { }) // {
+          CGO_ENABLED = "0";
+        };
+        ldflags = [
+          "-s"
+          "-w"
+          "-X=main.Version=${old.version or "unknown"}"
+          "-X=main.GitSHA=${old.src.rev or ""}"
+        ];
+      });
 in
 {
   # Full media/NPU profile:
@@ -38,29 +43,11 @@ in
   ];
 
   hardware = {
-    # Only the hardware drivers are built; the full Mesa driver set and the
-    # software rasterisers are omitted. Mesa still links libLLVM, but this is
-    # far smaller than a stock Mesa closure. If the GPU ever fails to probe,
-    # add "llvmpipe" back here.
-    graphics = {
-      enable = lib.mkDefault true;
-      # hardware/graphics.nix defaults this to pkgs.mesa. Beat that default,
-      # but stay above normal priority so a consumer can still override it.
-      package = lib.mkOverride 900 (
-        (pkgs.mesa.override {
-          galliumDrivers = [
-            "panfrost"
-            "rocket"
-          ];
-          vulkanDrivers = [ "panfrost" ];
-        }).overrideAttrs
-          (old: {
-            # VA-API's state tracker needs r600/radeonsi/nouveau/virgl, none of
-            # which we build. Disable it or Mesa's configure step fails.
-            mesonFlags = old.mesonFlags ++ [ "-Dgallium-va=disabled" ];
-          })
-      );
-    };
+    # Stock Mesa already builds the panfrost (Mali-G610) and rocket (NPU)
+    # Gallium drivers, the panfrost Vulkan driver and Teflon. Keep nixpkgs'
+    # package so the normal NixOS cache can provide it instead of compiling a
+    # custom Mesa on the board.
+    graphics.enable = lib.mkDefault true;
   };
 
   users.users.${config.orangepi5b.username}.extraGroups = [
