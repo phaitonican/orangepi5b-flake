@@ -11,6 +11,12 @@ The board runs `aarch64-linux`. Build an image on `x86_64-linux` (cross) or
 `aarch64-linux` (native), flash it once, then update the board natively
 (recommended) or from another machine.
 
+Where mature, stock-nixpkgs Rust implementations have first-class NixOS support
+and preserve binary-cache hits and cross-compilation, this flake prefers them by
+default (currently `sudo-rs` and `ntpd-rs`, all overridable). Interactive CLI
+toolkits are left to `hosts/orangepi5b/local.nix` or derivative flakes to keep
+the base images minimal.
+
 Not supported by mainline yet: H.264/H.265 hardware encoding and the vendor
 RKNN-Toolkit2/librknnrt stack.
 
