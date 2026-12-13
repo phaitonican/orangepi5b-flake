@@ -161,9 +161,15 @@ Use the attribute that matches the machine doing the build:
 # x86_64-linux build machine
 nixos-rebuild switch --flake .#orangepi5b-server-cross \
   --target-host root@orangepi5b
+# or with nh:
+nh os switch . -H orangepi5b-server-cross \
+  --target-host root@orangepi5b
 
 # aarch64-linux build machine
 nixos-rebuild switch --flake .#orangepi5b-server \
+  --target-host root@orangepi5b
+# or with nh:
+nh os switch . -H orangepi5b-server \
   --target-host root@orangepi5b
 ```
 
