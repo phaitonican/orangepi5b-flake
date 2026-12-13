@@ -146,6 +146,11 @@ From another machine you can also ask the board to do the build:
 nixos-rebuild switch --flake .#orangepi5b-full \
   --target-host root@orangepi5b \
   --build-host root@orangepi5b
+
+# or with nh:
+nh os switch . -H orangepi5b-full \
+  --target-host root@orangepi5b \
+  --build-host root@orangepi5b
 ```
 
 ### Option B: build on another machine and push
@@ -167,13 +172,9 @@ non-NixOS build machine, prefix the command with
 `nix run nixpkgs#nixos-rebuild --`.
 
 For remote deploys with **automatic rollback** if SSH/networking breaks after
-activation, derivative flakes can also use Rust-based
-[`deploy-rs`](https://github.com/serokell/deploy-rs) (set `remoteBuild = true`
-so the board builds natively from `cache.nixos.org`):
-
-```shell
-deploy .#orangepi5b
-```
+activation, derivative flakes can wire up Rust-based
+[`deploy-rs`](https://github.com/serokell/deploy-rs) (see
+[Use this flake as board support](#use-this-flake-as-board-support)).
 
 For kernel or initrd changes, use `boot` instead of `switch` and reboot when
 convenient.
@@ -329,7 +330,8 @@ Put board-specific settings in `hosts/my-board.nix`:
   ];
 
   services.openssh.settings.PasswordAuthentication = false;
-  environment.systemPackages = [ pkgs.htop ];
+  programs.nh.enable = true;
+  environment.systemPackages = [ pkgs.bottom ];
 }
 ```
 
@@ -337,8 +339,37 @@ Build or deploy with your own attribute names:
 
 ```shell
 nix build .#server --out-link result
+
+# Standard nixos-rebuild:
 nixos-rebuild switch --flake .#orangepi5b-server --target-host root@my-board
 sudo nixos-rebuild switch --flake .#orangepi5b-server   # on the board
+
+# Or with Rust-based nh:
+nh os switch . -H orangepi5b-server                    # on the board
+```
+
+To deploy remotely with automatic SSH-loss rollback using
+[`deploy-rs`](https://github.com/serokell/deploy-rs), add `deploy-rs` as an
+input in your derivative flake and expose a `deploy.nodes` entry (with
+`remoteBuild = true` so the board builds natively from `cache.nixos.org`):
+
+```nix
+deploy.nodes.my-board = {
+  hostname = "my-board";
+  sshUser = "root";
+  remoteBuild = true;
+  profiles.system = {
+    user = "root";
+    path = deploy-rs.lib.${orangepi5b-flake.lib.hostSystem}.activate.nixos
+      boardOutputs.nixosConfigurations.orangepi5b-server;
+  };
+};
+```
+
+Then deploy with:
+
+```shell
+deploy .#my-board
 ```
 
 For a native configuration only, import the self-contained module directly:

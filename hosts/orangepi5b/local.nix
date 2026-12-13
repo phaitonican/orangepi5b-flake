@@ -27,5 +27,6 @@
   #
   # Other personal settings, for example:
   # networking.hostName = "my-orangepi5b";
-  # environment.systemPackages = [ pkgs.htop ];
+  # programs.nh.enable = true;
+  # environment.systemPackages = [ pkgs.bottom ];
 }
