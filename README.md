@@ -167,7 +167,84 @@ export NIX_SSHOPTS="-p 2222 -i ~/.ssh/orangepi5b"
 ```
 
 `nixos-rebuild` updates the system and the boot entries but never rewrites the
-partition table or U-Boot; updating U-Boot requires a deliberate reflash.
+partition table or U-Boot. A new U-Boot is written separately, as described in
+[Update only U-Boot](#update-only-u-boot).
+
+### Update only U-Boot
+
+U-Boot is written at LBA 64 (32 KiB), and the first partition starts at
+32 MiB, so the bootloader sits in a reserved gap outside every partition. A
+new `u-boot-rockchip.bin` can be written into that gap without touching the
+GPT, the root filesystem, `/var`, home directories or NixOS generations. This
+is only needed when a `flake.lock` update or a defconfig change rebuilds
+U-Boot; `nixos-rebuild` never updates it.
+
+Build the same package the image uses (cross on `x86_64-linux`, native on the
+board):
+
+```shell
+nix build .#uboot --out-link result-uboot
+stat -c '%s bytes' result-uboot/u-boot-rockchip.bin  # about 10 MiB
+```
+
+Enter maskrom as in [Flash the eMMC (maskrom)](#flash-the-emmc-maskrom), then
+load the loader and write only the bootloader region:
+
+```shell
+sudo rkdeveloptool ld
+sudo rkdeveloptool db rkbin/rk3588_loader_*.bin
+sudo rkdeveloptool cs 1          # 1 = eMMC, 2 = SD
+sudo rkdeveloptool rfi           # confirm the storage and size
+sudo rkdeveloptool wl 0x40 result-uboot/u-boot-rockchip.bin
+```
+
+`0x40` is 64 sectors (32 KiB). Do not use `wl 0`: it starts at LBA 0 and would
+overwrite the partition table. `ul` is not needed here: `db` runs the loader
+from RAM, and `wl 0x40` writes the complete TPL/SPL and U-Boot FIT.
+
+Read the region back if you want to be sure, then reboot:
+
+```shell
+size=$(stat -c%s result-uboot/u-boot-rockchip.bin)
+sectors=$(( (size + 511) / 512 ))
+sudo rkdeveloptool rl 0x40 "$sectors" /tmp/uboot-readback.bin
+cmp -n "$size" result-uboot/u-boot-rockchip.bin /tmp/uboot-readback.bin
+sudo rkdeveloptool rd
+```
+
+The U-Boot version in the serial console banner shows whether the update took
+effect.
+
+Keep in mind:
+
+- This still requires maskrom and physical access; the board is not running
+  during the write. It preserves the installation, but it is not a remote
+  update.
+- Select the correct storage with `cs`. Updating the eMMC while an SD card is
+  inserted can target the wrong device, and the board may still boot from the
+  card. Remove the card when updating the eMMC.
+- Keep the RK3588 loader and a known-good image at hand. The 5B has no SPI
+  fallback, and a power loss during the write requires maskrom to recover.
+- This only applies while the partition layout matches the image. Changing
+  `sdImage.firmwarePartitionOffset`, partition sizes or anything else in the
+  partition table still requires a full reflash.
+- When updating nixpkgs, compare `hosts/orangepi5b/u-boot/defconfig` with the
+  new upstream `orangepi-5-rk3588s_defconfig`. The eMMC SDHCI options are this
+  repository's additions; a renamed option would silently disable eMMC boot.
+
+If the maskrom button is hard to reach, the same bytes can be written from the
+running board. The root filesystem is still untouched, but a crash mid-write
+needs maskrom to recover:
+
+```shell
+nix build .#uboot --out-link result-uboot
+findmnt -no SOURCE /             # e.g. /dev/mmcblk0p2 -> disk /dev/mmcblk0
+lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
+sudo dd if=result-uboot/u-boot-rockchip.bin of=/dev/mmcblk0 \
+  bs=512 seek=64 conv=notrunc,fsync status=progress
+```
+
+Use the whole-disk device, not a partition and not `mmcblk0boot0`.
 
 ## Use an SD card
 
@@ -271,8 +348,9 @@ The bootloader timeout is `0`, so the default entry boots immediately. The
 reliable recovery is maskrom mode and reflashing a known-good image. Reflashing
 resets `/var` and home directories, so keep important data elsewhere.
 
-U-Boot itself is only changed by a deliberate reflash; a failed
-`nixos-rebuild` leaves the bootloader intact.
+U-Boot itself is only changed by a deliberate bootloader write (see
+[Update only U-Boot](#update-only-u-boot)); a failed `nixos-rebuild` leaves the
+bootloader intact.
 
 ### SSH hangs or freezes over Wi-Fi
 
