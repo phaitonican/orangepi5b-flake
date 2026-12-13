@@ -30,10 +30,10 @@ especially when `nixos-rebuild` runs on the board itself.
 
 | Piece | Why it is custom | What not to do |
 | --- | --- | --- |
-| `hosts/orangepi5b/u-boot.nix` + `u-boot/defconfig` | Upstream U-Boot has a 5B device tree but no defconfig. nixpkgs' `ubootOrangePi5` supplies the Rockchip blobs; only the defconfig and artifact list differ. | Do not pin a second U-Boot source/version in this repo. Follow nixpkgs. Do not claim a stock U-Boot package boots eMMC on the 5B unless it actually does. |
-| `hosts/orangepi5b/overlays/orangepi-5b-wifi-bt.dts` | Upstream does not describe the AP6275P Wi-Fi/Bluetooth nodes yet. The overlay keeps the kernel package stock and only rebuilds the DTB. | Do not turn this back into `boot.kernelPatches`; that forces a local kernel build. Preserve fragment order (later fragments reference labels from earlier ones). |
-| Vendor BCM43752 / BCM4362A2 firmware in `common.nix` | `linux-firmware` still does not ship these files. | Keep hashes and the pinned vendor revision. This is a fetch, not a compile. |
-| `rkmon` override in `full.nix` | Only used for `x86_64 -> aarch64`; upstream's static external link fails cross-compilation. Native builds use stock `pkgs.rkmon`. | Do not apply the override unconditionally or drop the conditional; that either breaks cross builds or prevents cache hits on the board. |
+| `pkgs/u-boot.nix` + `pkgs/u-boot/defconfig` | Upstream U-Boot has a 5B device tree but no defconfig. nixpkgs' `ubootOrangePi5` supplies the Rockchip blobs; only the defconfig and artifact list differ. | Do not pin a second U-Boot source/version in this repo. Follow nixpkgs. Do not claim a stock U-Boot package boots eMMC on the 5B unless it actually does. |
+| `overlays/orangepi-5b-wifi-bt.dts` | Upstream does not describe the AP6275P Wi-Fi/Bluetooth nodes yet. The overlay keeps the kernel package stock and only rebuilds the DTB. | Do not turn this back into `boot.kernelPatches`; that forces a local kernel build. Preserve fragment order (later fragments reference labels from earlier ones). |
+| Vendor BCM43752 / BCM4362A2 firmware in `modules/common.nix` | `linux-firmware` still does not ship these files. | Keep hashes and the pinned vendor revision. This is a fetch, not a compile. |
+| `rkmon` override in `modules/full.nix` | Only used for `x86_64 -> aarch64`; upstream's static external link fails cross-compilation. Native builds use stock `pkgs.rkmon`. | Do not apply the override unconditionally or drop the conditional; that either breaks cross builds or prevents cache hits on the board. |
 
 Mesa must stay stock (`pkgs.mesa`). Its default build already contains the
 `panfrost` and `rocket` Gallium drivers, the `panfrost` Vulkan driver and
@@ -47,44 +47,44 @@ Teflon. Do not add a driver-restricting `mesa.override` for size reasons.
   for `orangepi5b-<profile>-cross`.
 - `packages.<system>.<profile>` selects the matching build for the machine
   running the build.
-- `common.nix` is shared by both profiles, `lib.mkSystem`, and the
-  `nixosModules` outputs. Board options (`orangepi5b.*`) live in `options.nix`;
-  defaults shared with `flake.nix` live in `defaults.nix`.
+- `modules/common.nix` is shared by both profiles, `lib.mkSystem`,
+  `lib.mkBoardFlake`, and the `nixosModules` outputs. Board options
+  (`orangepi5b.*`) live in `modules/options.nix`.
 - Prefer `lib.mkDefault` or an explicit `lib.mkOverride <priority>` so
   derivative flakes can override board defaults. Use `lib.mkForce` only when
   replacement, not a default, is intended.
-- Do not reintroduce removed `username`/`initialPassword`/`uboot` special
-  arguments; use the `orangepi5b.*` options.
+- Configure board settings through the `orangepi5b.*` options rather than
+  `specialArgs` or extra `mkSystem` parameters.
 
 ## Repository layout
 
-- `flake.nix`: inputs, native/cross systems, `lib`, `nixosModules`, packages,
-  formatter and dev shell.
-- `hosts/orangepi5b/common.nix`: shared kernel/boot/storage/firmware/user/
-  service/image configuration.
-- `hosts/orangepi5b/server.nix`, `full.nix`: only profile differences.
-- `hosts/orangepi5b/options.nix`, `defaults.nix`: board options and defaults.
+- `flake.nix`: inputs, native/cross systems, `lib` (`mkSystem`,
+  `mkBoardFlake`), `nixosModules`, packages, formatter and dev shell.
+- `modules/common.nix`: shared kernel/boot/storage/firmware/user/service/image
+  configuration.
+- `modules/server.nix`, `modules/full.nix`: only profile differences.
+- `modules/options.nix`: board options and defaults (`orangepi5b.*`).
+- `pkgs/u-boot.nix`, `pkgs/u-boot/defconfig`: Orange Pi 5B U-Boot package and
+  defconfig.
+- `overlays/`: device-tree overlays.
 - `hosts/orangepi5b/local.nix`: personal settings for this checkout (SSH keys,
-  hostname, packages). Imported only by `configsFor`, so the images and
-  `nixosConfigurations` use it while the exported `lib`/`nixosModules` outputs
-  stay reusable board support.
-- `hosts/orangepi5b/mk-uboot.nix`, `u-boot.nix`, `u-boot/defconfig`: U-Boot
-  package-set selection, board package and defconfig.
-- `hosts/orangepi5b/overlays/`: device-tree overlays.
+  hostname, packages). Imported only by this flake's own `boardOutputs`, so
+  the images and `nixosConfigurations` use it while the exported
+  `lib`/`nixosModules` outputs stay reusable board support.
 - `README.md`: user-facing behavior and workflows. Keep it in sync with code.
 
 ## Working on changes
 
 1. Read the relevant module and its comments before editing. Comments often
    explain a deliberate workaround.
-2. Keep modules small and reusable. Put shared behavior in `common.nix` or a
-   helper; keep profile files limited to what actually differs.
+2. Keep modules small and reusable. Put shared behavior in `modules/common.nix`
+   or a helper; keep profile files limited to what actually differs.
 3. Preserve existing comment quality. When changing a workaround, update or
    remove its comment instead of leaving stale history.
 4. Format Nix files:
 
    ```shell
-   nix fmt
+   nix fmt -- $(git ls-files '*.nix')
    ```
 
 5. Evaluate before building:
@@ -113,7 +113,7 @@ Teflon. Do not add a driver-restricting `mesa.override` for size reasons.
 - Match the existing Nix formatting (`nixfmt`), naming and file structure.
 - Prefer clear, complete sentences in comments; explain *why*, not just *what*.
 - Avoid unnecessary duplication. If native and cross paths share logic, factor
-  it into `flake.nix`, `mk-uboot.nix` or `common.nix`.
+  it into `flake.nix` or `modules/common.nix`.
 - Do not commit generated `result*` links, images or local secrets.
 - Keep the README accurate when changing defaults, build sources, update
   procedures or supported features.

@@ -228,7 +228,7 @@ Keep in mind:
 - This only applies while the partition layout matches the image. Changing
   `sdImage.firmwarePartitionOffset`, partition sizes or anything else in the
   partition table still requires a full reflash.
-- When updating nixpkgs, compare `hosts/orangepi5b/u-boot/defconfig` with the
+- When updating nixpkgs, compare `pkgs/u-boot/defconfig` with the
   new upstream `orangepi-5-rk3588s_defconfig`. The eMMC SDHCI options are this
   repository's additions; a renamed option would silently disable eMMC boot.
 
@@ -261,10 +261,11 @@ next to the eMMC: both use the root label `NIXOS_SD`.
 ## Use this flake as board support
 
 Keep this repository as board support and put your keys, hostname and packages
-in your own flake. Use `lib.mkSystem` with `lib.profiles`, or import
-`nixosModules.server`/`nixosModules.full` directly. (The equivalent for building
-this checkout directly is `hosts/orangepi5b/local.nix`; the exported modules do
-not include it.)
+in your own flake. Use `lib.mkBoardFlake` for a complete native + cross flake,
+`lib.mkSystem` with `nixosModules.{server,full}` for individual systems, or
+import `nixosModules.server`/`nixosModules.full` directly. (The equivalent for
+building this checkout directly is `hosts/orangepi5b/local.nix`; the exported
+modules and helpers do not include it.)
 
 ```nix
 {
@@ -275,22 +276,25 @@ not include it.)
 
   outputs =
     { orangepi5b-flake, ... }:
-    let
-      board = orangepi5b-flake.lib.mkSystem {
-        profile = orangepi5b-flake.lib.profiles.server;
-        extraModules = [ ./hosts/my-board.nix ];
+    orangepi5b-flake.lib.mkBoardFlake {
+      commonModules = [ ./hosts/my-board.nix ];
+      variants = {
+        server.module = orangepi5b-flake.nixosModules.server;
       };
-    in
-    {
-      nixosConfigurations.my-board = board;
     };
 }
 ```
 
-On an `x86_64` build machine, pass
-`buildSystem = orangepi5b-flake.lib.imageBuildSystem` to `mkSystem` for a
-`my-board-cross` variant, then expose the image as
-`packages.x86_64-linux.image = boardCross.config.system.build.sdImage;`.
+For a single custom configuration instead of the full native/cross matrix, call
+`lib.mkSystem` directly (pass `buildSystem = orangepi5b-flake.lib.imageBuildSystem`
+for an `x86_64` cross-compiled variant):
+
+```nix
+board = orangepi5b-flake.lib.mkSystem {
+  module = orangepi5b-flake.nixosModules.server;
+  extraModules = [ ./hosts/my-board.nix ];
+};
+```
 
 Put board-specific settings in `hosts/my-board.nix`:
 
@@ -314,9 +318,9 @@ Put board-specific settings in `hosts/my-board.nix`:
 Build or deploy with your own attribute names:
 
 ```shell
-nix build .#image --out-link result
-nixos-rebuild switch --flake .#my-board --target-host root@my-board
-sudo nixos-rebuild switch --flake .#my-board   # on the board
+nix build .#server --out-link result
+nixos-rebuild switch --flake .#orangepi5b-server --target-host root@my-board
+sudo nixos-rebuild switch --flake .#orangepi5b-server   # on the board
 ```
 
 For a native configuration only, import the self-contained module directly:

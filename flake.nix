@@ -13,10 +13,6 @@
     let
       lib = nixpkgs.lib;
 
-      # Shared with `hosts/orangepi5b/options.nix`, so the stock images and
-      # the standalone `nixosModules` use the same defaults.
-      defaults = import ./hosts/orangepi5b/defaults.nix;
-
       # The board itself. NixOS configurations are built natively for this
       # platform, so `nixos-rebuild switch` on the board does not need any
       # x86_64 build tools (which it cannot run).
@@ -34,135 +30,25 @@
         imageBuildSystem
       ];
 
-      # The board profiles. `common.nix` is included by `mkSystem` and by the
-      # `nixosModules` outputs; the profiles only add what differs between the
-      # images.
-      common = ./hosts/orangepi5b/common.nix;
-      profiles = {
-        server = ./hosts/orangepi5b/server.nix;
-        full = ./hosts/orangepi5b/full.nix;
-      };
-
-      # Personal settings for this checkout: hostname, users, SSH keys,
-      # packages. It is empty by default. Only `configsFor` adds it, so the
-      # images and `nixosConfigurations` pick it up while `lib.mkSystem` and
-      # `nixosModules` stay free of this repository's personal settings.
-      local = ./hosts/orangepi5b/local.nix;
-
       # The shared board module, with the platform defaulted so it is usable
-      # on its own. Profiles are layered on top of this.
+      # on its own. Profile modules are layered on top of this.
       commonModule = {
-        imports = [ common ];
+        imports = [ ./modules/common.nix ];
         nixpkgs.hostPlatform = lib.mkDefault hostSystem;
       };
 
-      mkSystem =
-        {
-          profile,
-          buildSystem ? hostSystem,
-          username ? defaults.username,
-          initialPassword ? defaults.initialPassword,
-          extraModules ? [ ],
-          extraSpecialArgs ? { },
-        }:
-        nixpkgs.lib.nixosSystem {
-          # Must be null because commonModule sets nixpkgs.hostPlatform.
-          system = null;
-
-          # Modules get the board values through the orangepi5b.* options.
-          specialArgs = extraSpecialArgs;
-
-          modules = [
-            {
-              nixpkgs.buildPlatform = buildSystem;
-
-              # These are board options, so they can also be overridden by an
-              # `extraModules` entry.
-              orangepi5b.username = lib.mkDefault username;
-              orangepi5b.initialPassword = lib.mkDefault initialPassword;
-            }
-            commonModule
-            profile
-          ]
-          ++ extraModules;
-        };
-
-      configsFor = lib.genAttrs systems (
-        buildSystem:
-        lib.mapAttrs (
-          _name: profile:
-          mkSystem {
-            inherit profile buildSystem;
-            extraModules = [ local ];
-          }
-        ) profiles
-      );
-
-      # Complete modules for direct `imports = [ ... ]` use. They include
-      # common.nix and default the platform, so they do not need
-      # `lib.mkSystem` or special arguments.
-      mkBoardModule = profile: {
+      # Complete modules for direct `imports = [ ... ]` or `lib.mkSystem` use.
+      # They include common.nix and default the platform, so they do not need
+      # any special arguments.
+      mkBoardModule = profileModule: {
         imports = [
           commonModule
-          profile
+          profileModule
         ];
       };
 
-      serverModule = mkBoardModule profiles.server;
-      fullModule = mkBoardModule profiles.full;
-    in
-    {
-      # Reusable building blocks for derivative flakes. Use the profiles in
-      # `lib.profiles` with `lib.mkSystem` when you need native/cross variants:
-      #
-      #   profile = orangepi5b-flake.lib.profiles.server;
-      #   board = orangepi5b-flake.lib.mkSystem { inherit profile; };
-      #
-      # `lib.mkSystem` includes common.nix, the platform settings and the
-      # matching U-Boot build.
-      lib = {
-        inherit
-          hostSystem
-          imageBuildSystem
-          mkSystem
-          profiles
-          ;
-      };
-
-      # Self-contained modules, for example:
-      #
-      #   nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
-      #     modules = [ orangepi5b-flake.nixosModules.server ];
-      #   };
-      #
-      # `nixosModules.common` is the shared fragment without a profile;
-      # normally use `server` or `full`.
-      nixosModules = {
-        default = serverModule;
-        common = commonModule;
-        server = serverModule;
-        full = fullModule;
-      };
-
-      nixosConfigurations =
-        lib.mapAttrs' (name: config: lib.nameValuePair "orangepi5b-${name}" config) configsFor.${hostSystem}
-        // lib.mapAttrs' (
-          name: config: lib.nameValuePair "orangepi5b-${name}-cross" config
-        ) configsFor.${imageBuildSystem};
-
-      # `nix build .#server` selects the cross-compiled image on x86_64-linux
-      # and the native image on aarch64-linux (including the board). `uboot`
-      # comes from the same config option that the images use.
-      packages = lib.genAttrs systems (
-        system:
-        let
-          configs = configsFor.${system};
-        in
-        lib.mapAttrs (_name: config: config.config.system.build.sdImage) configs
-        // {
-          uboot = configs.server.config.orangepi5b.uboot;
-        }
-      );
+      serverModule = mkBoardModule ./modules/server.nix;
+      fullModule = mkBoardModule ./modules/full.nix;
 
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);
 
@@ -180,5 +66,130 @@
           };
         }
       );
+
+      mkSystem =
+        {
+          module ? serverModule,
+          buildSystem ? hostSystem,
+          extraModules ? [ ],
+          extraSpecialArgs ? { },
+        }:
+        nixpkgs.lib.nixosSystem {
+          # Must be null because commonModule sets nixpkgs.hostPlatform.
+          system = null;
+
+          # Modules configure board settings through the orangepi5b.* options.
+          specialArgs = extraSpecialArgs;
+
+          modules = [
+            { nixpkgs.buildPlatform = buildSystem; }
+            module
+          ]
+          ++ extraModules;
+        };
+
+      # Build the standard native + cross nixosConfigurations, SD/eMMC image
+      # packages, U-Boot package, formatter and devShells for a set of board
+      # variants. Derivative flakes can reuse this directly instead of
+      # repeating the native/cross matrix wiring.
+      mkBoardFlake =
+        {
+          variants,
+          commonModules ? [ ],
+          hostPrefix ? "orangepi5b",
+          ubootVariant ? "server",
+        }:
+        let
+          configsFor = lib.genAttrs systems (
+            buildSystem:
+            lib.mapAttrs (
+              _name: variant:
+              mkSystem {
+                inherit buildSystem;
+                module = variant.module or serverModule;
+                extraModules = commonModules ++ (variant.extraModules or [ ]);
+                extraSpecialArgs = variant.extraSpecialArgs or { };
+              }
+            ) variants
+          );
+        in
+        {
+          nixosConfigurations =
+            lib.mapAttrs' (
+              name: config: lib.nameValuePair "${hostPrefix}-${name}" config
+            ) configsFor.${hostSystem}
+            // lib.mapAttrs' (
+              name: config: lib.nameValuePair "${hostPrefix}-${name}-cross" config
+            ) configsFor.${imageBuildSystem};
+
+          # `nix build .#<variant>` selects the cross-compiled image on
+          # x86_64-linux and the native image on aarch64-linux (including the
+          # board). `uboot` comes from the same config option that the images
+          # use.
+          packages = lib.genAttrs systems (
+            system:
+            let
+              configs = configsFor.${system};
+              ubootConfig =
+                if configs ? ${ubootVariant} then
+                  configs.${ubootVariant}
+                else
+                  builtins.head (lib.attrValues configs);
+            in
+            lib.mapAttrs (_name: config: config.config.system.build.sdImage) configs
+            // {
+              uboot = ubootConfig.config.orangepi5b.uboot;
+            }
+          );
+
+          inherit formatter devShells;
+        };
+
+      boardOutputs = mkBoardFlake {
+        # Personal settings for this checkout: hostname, users, SSH keys,
+        # packages. It is empty by default. Only `boardOutputs` adds it, so the
+        # images and `nixosConfigurations` pick it up while `lib.mkSystem`,
+        # `lib.mkBoardFlake` and `nixosModules` stay free of this repository's
+        # personal settings.
+        commonModules = [ ./hosts/orangepi5b/local.nix ];
+        variants = {
+          server.module = serverModule;
+          full.module = fullModule;
+        };
+      };
+    in
+    boardOutputs
+    // {
+      # Reusable building blocks for derivative flakes. Use `lib.mkBoardFlake`
+      # for a full native/cross flake or `lib.mkSystem` with `nixosModules.*`
+      # for individual configurations:
+      #
+      #   board = orangepi5b-flake.lib.mkSystem {
+      #     module = orangepi5b-flake.nixosModules.server;
+      #     extraModules = [ ./hosts/my-board.nix ];
+      #   };
+      lib = {
+        inherit
+          hostSystem
+          imageBuildSystem
+          mkSystem
+          mkBoardFlake
+          ;
+      };
+
+      # Self-contained modules, for example:
+      #
+      #   nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
+      #     modules = [ orangepi5b-flake.nixosModules.server ];
+      #   };
+      #
+      # `nixosModules.common` is the shared fragment without a profile;
+      # normally use `server` or `full`.
+      nixosModules = {
+        default = serverModule;
+        common = commonModule;
+        server = serverModule;
+        full = fullModule;
+      };
     };
 }

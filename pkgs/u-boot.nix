@@ -5,7 +5,7 @@
 # the upstream Orange Pi 5 defconfig with the RK3588 eMMC controller enabled
 # and the 5B device tree selected.
 {
-  ubootPkgs,
+  ubootOrangePi5,
 }:
 
 # nixpkgs' Orange Pi 5 package already knows how to build Rockchip U-Boot:
@@ -14,7 +14,7 @@
 #
 # Reuse that package and nixpkgs' U-Boot version/hash instead of carrying a
 # separate source pin. Only the board-specific defconfig is ours.
-(ubootPkgs.ubootOrangePi5.override {
+(ubootOrangePi5.override {
   defconfig = "orangepi-5b-rk3588s_defconfig";
 
   # The 5B has no SPI NOR flash, so ROCKCHIP_SPI_IMAGE is disabled in the

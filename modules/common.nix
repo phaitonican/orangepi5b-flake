@@ -7,7 +7,7 @@
 }:
 
 let
-  # U-Boot built from the upstream release pinned in u-boot.nix. The combined
+  # U-Boot built from nixpkgs' U-Boot tree via `pkgs/u-boot.nix`. The combined
   # u-boot-rockchip.bin contains the idbloader and the U-Boot FIT and is
   # written at sector 64 (32 KiB), which is why the first partition starts at
   # 32 MiB.
@@ -62,7 +62,7 @@ in
       "console=tty1" # HDMI, harmless on a headless box
     ];
 
-    # The device-tree overlay above describes the radio; load the Broadcom
+    # The device-tree overlay below describes the radio; load the Broadcom
     # WiFi/Bluetooth stack so userspace has it ready at boot.
     kernelModules = [
       "brcmfmac"
@@ -121,7 +121,7 @@ in
           name = "orangepi-5b-wifi-bluetooth";
           # apply_overlays.py matches this as a substring of the DTB path.
           filter = "rk3588s-orangepi-5b.dtb";
-          dtsFile = ./overlays/orangepi-5b-wifi-bt.dts;
+          dtsFile = ../overlays/orangepi-5b-wifi-bt.dts;
         }
       ];
     };
@@ -182,9 +182,8 @@ in
   # ---------------------------------------------------------------------------
 
   # A single generic user, like the `nixos` user on the installation media.
-  # Change `orangepi5b.username` and `orangepi5b.initialPassword` (or the
-  # corresponding `lib.mkSystem` arguments), and change the password after the
-  # first login.
+  # Change `orangepi5b.username` and `orangepi5b.initialPassword`, and change
+  # the password after the first login.
   #
   # No SSH keys are trusted by default. Add your own public key in
   # `hosts/orangepi5b/local.nix` (or in your own derivative flake), for
@@ -198,13 +197,13 @@ in
   #   ];
   #
   # The `root` key is what `nixos-rebuild --target-host root@...` uses (see
-  # "SSH access and deployment keys" in README.md). Set
+  # "Personalize (optional)" in README.md). Set
   # `services.openssh.settings.PasswordAuthentication = false` once key login
   # works.
   users.users.${config.orangepi5b.username} = {
     isNormalUser = true;
-    description = "NixOS User";
-    initialPassword = config.orangepi5b.initialPassword;
+    description = lib.mkDefault "NixOS User";
+    initialPassword = lib.mkDefault config.orangepi5b.initialPassword;
     extraGroups = [
       "wheel"
       "networkmanager"
