@@ -26,6 +26,26 @@ especially when `nixos-rebuild` runs on the board itself.
 - Keep all existing functionality. Do not drop GPU/NPU/Wi-Fi/Bluetooth/eMMC
   support to make a build cheaper.
 
+## Rust-first guideline
+
+Prefer mature, stock-nixpkgs Rust implementations over C/Go/Python equivalents
+when they have first-class NixOS support and preserve binary-cache hits,
+`x86_64-linux -> aarch64-linux` cross-compilation, and hardware/runtime
+stability.
+
+- **Use Rust defaults in `modules/common.nix`** (with `lib.mkDefault`) for
+  well-supported system services such as `security.sudo-rs` (replacing `sudo`)
+  and `services.ntpd-rs` (replacing `systemd-timesyncd`).
+- **Keep stock non-Rust infrastructure** when no drop-in, NixOS-supported Rust
+  equivalent exists or when replacing it would hurt reliability or cacheability
+  (for example OpenSSH, U-Boot, the mainline kernel, Mesa, NetworkManager, and
+  `rkmon`).
+- **Do not globally override `pkgs.coreutils`** with `uutils`; that invalidates
+  NixOS binary-cache hits across the closure and risks script incompatibilities.
+- **Keep this public flake minimal**: put interactive Rust CLI toolkits (such
+  as `bottom`, `ripgrep`, `fd`, `eza`, `bat`, `helix`, `nh`) in derivative
+  flakes or `hosts/orangepi5b/local.nix` rather than `modules/common.nix`.
+
 ### Current intentionally custom pieces
 
 | Piece | Why it is custom | What not to do |

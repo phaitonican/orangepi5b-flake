@@ -131,6 +131,15 @@ sudo nixos-rebuild switch --flake .#orangepi5b-server
 # or .#orangepi5b-full
 ```
 
+If you prefer the Rust-based [`nh`](https://github.com/nix-community/nh)
+wrapper (cleaner build output and package diffs):
+
+```shell
+nh os switch . -H orangepi5b-server
+# or without installing nh first:
+nix run nixpkgs#nh -- os switch . -H orangepi5b-server
+```
+
 From another machine you can also ask the board to do the build:
 
 ```shell
@@ -156,6 +165,15 @@ nixos-rebuild switch --flake .#orangepi5b-server \
 Use `.#orangepi5b-full-cross` / `.#orangepi5b-full` for the full image. On a
 non-NixOS build machine, prefix the command with
 `nix run nixpkgs#nixos-rebuild --`.
+
+For remote deploys with **automatic rollback** if SSH/networking breaks after
+activation, derivative flakes can also use Rust-based
+[`deploy-rs`](https://github.com/serokell/deploy-rs) (set `remoteBuild = true`
+so the board builds natively from `cache.nixos.org`):
+
+```shell
+deploy .#orangepi5b
+```
 
 For kernel or initrd changes, use `boot` instead of `switch` and reboot when
 convenient.
@@ -348,9 +366,11 @@ deploy.
 
 ### An update does not boot
 
-The bootloader timeout is `0`, so the default entry boots immediately. The
-reliable recovery is maskrom mode and reflashing a known-good image. Reflashing
-resets `/var` and home directories, so keep important data elsewhere.
+The bootloader timeout defaults to `3` seconds, so you can pick a previous
+NixOS generation from the extlinux menu over the serial console or HDMI. If the
+boot menu itself is unreachable, the reliable recovery is maskrom mode and
+reflashing a known-good image. Reflashing resets `/var` and home directories,
+so keep important data elsewhere.
 
 U-Boot itself is only changed by a deliberate bootloader write (see
 [Update only U-Boot](#update-only-u-boot)); a failed `nixos-rebuild` leaves the

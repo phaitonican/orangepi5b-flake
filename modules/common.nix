@@ -91,7 +91,7 @@ in
       # sd-image boots via extlinux; GRUB is enabled by default and would
       # otherwise require a device to install to.
       grub.enable = lib.mkDefault false;
-      timeout = lib.mkDefault 0; # boot the default generation immediately
+      timeout = lib.mkDefault 3; # allow selecting an older generation over serial/HDMI
       generic-extlinux-compatible = {
         enable = lib.mkDefault true;
         configurationLimit = lib.mkDefault 5;
@@ -143,14 +143,37 @@ in
 
   powerManagement.cpuFreqGovernor = lib.mkDefault "schedutil";
 
+  # Compressed in-memory swap avoids OOM kills during on-board rebuilds or
+  # container workloads without adding write wear to the eMMC/SD card.
+  zramSwap.enable = lib.mkDefault true;
+
   # ---------------------------------------------------------------------------
   # Nix
   # ---------------------------------------------------------------------------
 
-  nix.settings.experimental-features = [
-    "nix-command"
-    "flakes"
-  ];
+  nix.settings = {
+    experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
+    auto-optimise-store = lib.mkDefault true;
+  };
+
+  # ---------------------------------------------------------------------------
+  # Security / system services (Rust-first where first-class in NixOS)
+  # ---------------------------------------------------------------------------
+
+  # Memory-safe Rust replacement for C sudo.
+  security.sudo.enable = lib.mkDefault false;
+  security.sudo-rs.enable = lib.mkDefault true;
+
+  # Memory-safe Rust NTP/NTS client instead of systemd-timesyncd.
+  services.timesyncd.enable = lib.mkDefault false;
+  services.ntpd-rs.enable = lib.mkDefault true;
+
+  # Keep eMMC/SD storage healthy and prevent unbounded log growth.
+  services.fstrim.enable = lib.mkDefault true;
+  services.journald.settings.Journal.SystemMaxUse = lib.mkDefault "200M";
 
   # ---------------------------------------------------------------------------
   # Networking / services
