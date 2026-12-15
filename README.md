@@ -138,6 +138,7 @@ checkout on the board, so clone this repository (or your fork with your
 on the board:
 
 ```shell
+cd ~/orangepi5b-flake
 sudo nixos-rebuild switch --flake .#orangepi5b-server
 # or .#orangepi5b-full
 ```
@@ -182,7 +183,8 @@ Use `.#orangepi5b-full-cross` / `.#orangepi5b-full` for the full profile.
 package diffs:
 
 ```shell
-# On the board (or prefix with `nix run nixpkgs#nh --` if not installed):
+# On the board from ~/orangepi5b-flake
+# (or prefix with `nix run nixpkgs#nh --` if not installed):
 nh os switch . -H orangepi5b-server
 
 # Remote build on the board:
@@ -225,7 +227,7 @@ the full native + cross `nixosConfigurations`, images, `uboot`, formatter, and
   };
 
   outputs =
-    { orangepi5b-flake, ... }:
+    { orangepi5b-flake, nixpkgs, ... }:
     let
       boardOutputs = orangepi5b-flake.lib.mkBoardFlake {
         commonModules = [ ./hosts/my-board.nix ];
@@ -239,6 +241,11 @@ the full native + cross `nixosConfigurations`, images, `uboot`, formatter, and
     boardOutputs;
 }
 ```
+
+Other board options are available if the defaults do not fit:
+`orangepi5b.username` (default `nixos`), `orangepi5b.initialPassword` (default
+`nixos`; set to `null` to create the account without a password), and
+`orangepi5b.uboot` (override to boot a U-Boot package you build yourself).
 
 Put your board settings in `hosts/my-board.nix`:
 
@@ -309,8 +316,9 @@ Then run `deploy .#my-board`.
 <details>
 <summary>Alternative: single configuration (<code>lib.mkSystem</code> or direct module import)</summary>
 
-Using `lib.mkSystem` (pass `buildSystem = orangepi5b-flake.lib.imageBuildSystem`
-for `x86_64` cross-compilation):
+Using `lib.mkSystem` (builds natively by default; add
+`buildSystem = orangepi5b-flake.lib.imageBuildSystem;` for `x86_64`
+cross-compilation):
 
 ```nix
 nixosConfigurations.my-board = orangepi5b-flake.lib.mkSystem {
@@ -319,7 +327,8 @@ nixosConfigurations.my-board = orangepi5b-flake.lib.mkSystem {
 };
 ```
 
-Or import the self-contained module directly for a native-only config:
+Or import the self-contained module directly for a native-only config (this
+requires `nixpkgs` in the flake's `outputs` arguments, as shown above):
 
 ```nix
 nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
@@ -353,8 +362,12 @@ directories). A failed `nixos-rebuild` never touches U-Boot.
 
 ### SSH hangs or freezes over Wi-Fi
 
-OpenSSH tags interactive sessions with DSCP EF, which some routers drop or stall
-over Wi-Fi. Confirm with:
+The image already disables Wi-Fi powersave
+(`networking.networkmanager.wifi.powersave = false`) because brcmfmac's powersave
+on the AP6275P drops frames and adds latency spikes that stall SSH sessions.
+
+A separate issue is router-side QoS: OpenSSH tags interactive sessions with DSCP
+EF, which some routers drop or stall over Wi-Fi. Confirm with:
 
 ```shell
 ssh -o IPQoS=none nixos@orangepi5b uptime   # works

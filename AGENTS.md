@@ -6,7 +6,7 @@ Guidance for automated agents and humans working on this repository.
 
 NixOS board support for the Orange Pi 5B (RK3588S). It provides two profiles
 (`server`, `full`), native `aarch64-linux` and cross `x86_64-linux -> aarch64`
-configurations, reusable `lib`/`nixosModules` outputs, an SD/eMMC image and a
+configurations, reusable `lib`/`nixosModules` outputs, SD/eMMC images and a
 small U-Boot build.
 
 ## Primary goal
@@ -53,7 +53,7 @@ stability.
 | `pkgs/u-boot.nix` + `pkgs/u-boot/defconfig` | Upstream U-Boot has a 5B device tree but no defconfig. nixpkgs' `ubootOrangePi5` supplies the Rockchip blobs; only the defconfig and artifact list differ. | Do not pin a second U-Boot source/version in this repo. Follow nixpkgs. Do not claim a stock U-Boot package boots eMMC on the 5B unless it actually does. |
 | `overlays/orangepi-5b-wifi-bt.dts` | Upstream does not describe the AP6275P Wi-Fi/Bluetooth nodes yet. The overlay keeps the kernel package stock and only rebuilds the DTB. | Do not turn this back into `boot.kernelPatches`; that forces a local kernel build. Preserve fragment order (later fragments reference labels from earlier ones). |
 | Vendor BCM43752 / BCM4362A2 firmware in `modules/common.nix` | `linux-firmware` still does not ship these files. | Keep hashes and the pinned vendor revision. This is a fetch, not a compile. |
-| `rkmon` override in `modules/full.nix` | Only used for `x86_64 -> aarch64`; upstream's static external link fails cross-compilation. Native builds use stock `pkgs.rkmon`. | Do not apply the override unconditionally or drop the conditional; that either breaks cross builds or prevents cache hits on the board. |
+| `rkmon` override in `modules/full.nix` | Only used for cross builds (e.g. `x86_64 -> aarch64`); upstream's static external link fails cross-compilation. Native builds use stock `pkgs.rkmon`. | Do not apply the override unconditionally or drop the conditional; that either breaks cross builds or prevents cache hits on the board. |
 
 Mesa must stay stock (`pkgs.mesa`). Its default build already contains the
 `panfrost` and `rocket` Gallium drivers, the `panfrost` Vulkan driver and
@@ -91,6 +91,12 @@ Teflon. Do not add a driver-restricting `mesa.override` for size reasons.
   hostname, packages). Imported only by this flake's own `boardOutputs`, so
   the images and `nixosConfigurations` use it while the exported
   `lib`/`nixosModules` outputs stay reusable board support.
+- `docs/u-boot.md`: in-place U-Boot update procedure. Keep it in sync with
+  `sdImage.firmwarePartitionOffset`, the LBA 64 write offset and the partition
+  layout.
+- `.github/workflows/`: `Check` (format check, flake evaluation, U-Boot build)
+  and scheduled `Image` (both profiles) workflows.
+- `flake.lock`: pins `nixpkgs`, which also selects the kernel and U-Boot.
 - `README.md`: user-facing behavior and workflows. Keep it in sync with code.
 
 ## Working on changes
@@ -101,10 +107,11 @@ Teflon. Do not add a driver-restricting `mesa.override` for size reasons.
    or a helper; keep profile files limited to what actually differs.
 3. Preserve existing comment quality. When changing a workaround, update or
    remove its comment instead of leaving stale history.
-4. Format Nix files:
+4. Format Nix files (CI checks the same files with `-- --check`):
 
    ```shell
    nix fmt -- $(git ls-files '*.nix')
+   nix fmt -- --check $(git ls-files '*.nix')
    ```
 
 5. Evaluate before building:
