@@ -197,6 +197,14 @@ nh os switch . -H orangepi5b-server-cross --target-host root@orangepi5b
 
 </details>
 
+`deploy-rs` is not listed here because it requires a `deploy.nodes` output,
+which this flake does not define; `nixos-rebuild` and `nh` work directly with
+its `nixosConfigurations`. To use `deploy-rs`, add that output in a wrapper or
+derivative flake (see the
+[`deploy-rs` example](#use-this-flake-as-board-support)). The example uses
+`remoteBuild = true` (build on the board, matching Option A); set
+`remoteBuild = false` to build on the machine running `deploy`.
+
 Delete old generations and free eMMC/SD space when needed. The store is
 auto-optimised during builds, so a separate optimise pass is optional:
 
