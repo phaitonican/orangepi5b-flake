@@ -163,12 +163,14 @@ in
   # Security / system services (Rust-first where first-class in NixOS)
   # ---------------------------------------------------------------------------
 
-  # Memory-safe Rust replacement for C sudo.
-  security.sudo.enable = lib.mkDefault false;
+  # Memory-safe Rust replacement for C sudo. The NixOS sudo-rs module already
+  # disables security.sudo while enabled, so a derivative that turns sudo-rs
+  # off gets the stock sudo back automatically.
   security.sudo-rs.enable = lib.mkDefault true;
 
-  # Memory-safe Rust NTP/NTS client instead of systemd-timesyncd.
-  services.timesyncd.enable = lib.mkDefault false;
+  # Memory-safe Rust NTP/NTS client instead of systemd-timesyncd. The NixOS
+  # ntpd-rs module handles disabling timesyncd while enabled, so turning
+  # ntpd-rs off restores the stock timesyncd default.
   services.ntpd-rs.enable = lib.mkDefault true;
 
   # Keep eMMC/SD storage healthy and prevent unbounded log growth.

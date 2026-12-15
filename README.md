@@ -47,11 +47,12 @@ Board-local settings (SSH keys, hostname, extra packages) live in
 profiles and applies to both images and on-board rebuilds. Keep it git-tracked,
 since flakes ignore untracked files.
 
-The stock image logs in as `nixos` with password `nixos` (`root` has no
-password). To enable SSH key login from the first boot, uncomment the SSH key
-lines in `hosts/orangepi5b/local.nix` before building (add a `root` key too if
-you plan to deploy remotely with `--target-host root@...`). Once key login
-works, uncomment `services.openssh.settings.PasswordAuthentication = false`.
+The stock image logs in as `nixos` with password `nixos` (`root` has no usable
+password: log in as `nixos` and use `sudo`). To enable SSH key login from the
+first boot, uncomment the SSH key lines in `hosts/orangepi5b/local.nix` before
+building (add a `root` key too if you plan to deploy remotely with
+`--target-host root@...`). Once key login works, uncomment
+`services.openssh.settings.PasswordAuthentication = false`.
 
 ### 2. Build the image
 
