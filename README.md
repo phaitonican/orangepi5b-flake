@@ -197,6 +197,14 @@ nh os switch . -H orangepi5b-server-cross --target-host root@orangepi5b
 
 </details>
 
+Delete old generations and free eMMC/SD space when needed. The store is
+auto-optimised during builds, so a separate optimise pass is optional:
+
+```shell
+sudo nix-collect-garbage -d
+# with nh (nh clean all --keep-since 14d --optimise)
+```
+
 `nixos-rebuild` updates the OS and boot entries, never the partition table or
 U-Boot. To update U-Boot in place without reflashing, see
 [docs/u-boot.md](docs/u-boot.md).
