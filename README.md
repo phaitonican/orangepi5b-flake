@@ -11,12 +11,6 @@ The board runs `aarch64-linux`. Build an image on `x86_64-linux` (cross) or
 `aarch64-linux` (native), flash it once, then update the board natively
 (recommended) or from another machine.
 
-Where mature, stock-nixpkgs Rust implementations have first-class NixOS support
-and preserve binary-cache hits and cross-compilation, this flake prefers them by
-default (currently `sudo-rs` and `ntpd-rs`, all overridable). Interactive CLI
-toolkits are left to `hosts/orangepi5b/local.nix` or derivative flakes to keep
-the base images minimal.
-
 Not supported by mainline yet: H.264/H.265 hardware encoding and the vendor
 RKNN-Toolkit2/librknnrt stack.
 
@@ -27,7 +21,9 @@ RKNN-Toolkit2/librknnrt stack.
 - [Update the board](#update-the-board)
 - [Flake outputs](#flake-outputs)
 - [Use this flake as board support](#use-this-flake-as-board-support)
+- [Design notes](#design-notes)
 - [Troubleshooting](#troubleshooting)
+- [License](#license)
 
 ## Requirements
 
@@ -100,6 +96,10 @@ The `.img` file is written to `result-server/sd-image/*.img` (or
 
 #### Option B: SD card
 
+Find your card reader's whole-disk device with `lsblk` (it may be `/dev/sdX` or
+`/dev/mmcblkX`), then write the image to that device (swap `result-server` for
+`result-full` if flashing the full image):
+
 ```shell
 sudo dd if=result-server/sd-image/*.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
@@ -114,7 +114,7 @@ The root partition grows to fill the disk automatically on first boot.
 
 1. Log in as `nixos` / `nixos`.
 2. Run `passwd` to change the password.
-3. Connect to your network (Ethernet or Wi-Fi via NetworkManager).
+3. Connect to your network (Ethernet, or Wi-Fi with `nmtui` / `nmcli`).
 
 If you added SSH keys in step 1, key-based SSH works immediately; otherwise add
 them to `hosts/orangepi5b/local.nix` on the board and rebuild.
@@ -131,7 +131,11 @@ nix flake update nixpkgs    # only nixpkgs
 
 ### Option A: build on the board (recommended)
 
-Native builds hit `cache.nixos.org` directly. Run on the board:
+Native builds hit `cache.nixos.org` directly. The board rebuilds from the flake
+checkout on the board, so clone this repository (or your fork with your
+`hosts/orangepi5b/local.nix`) there first; `git` is not in the image, so use
+`nix shell nixpkgs#git -c git clone <url> ~/orangepi5b-flake` if needed. Then run
+on the board:
 
 ```shell
 sudo nixos-rebuild switch --flake .#orangepi5b-server
@@ -148,8 +152,10 @@ nixos-rebuild switch --flake .#orangepi5b-server \
 
 ### Option B: build on another machine and push
 
-Pick the configuration matching the build machine's architecture (`-cross` for
-`x86_64-linux`, native for `aarch64-linux`):
+This needs key-based root SSH login on the board (see
+[Personalize](#1-personalize-optional)). Pick the configuration matching the
+build machine's architecture (`-cross` for `x86_64-linux`, native for
+`aarch64-linux`):
 
 ```shell
 # From an x86_64-linux build machine:
@@ -201,7 +207,7 @@ U-Boot. To update U-Boot in place without reflashing, see
 | `packages.<system>.uboot` | `u-boot-rockchip.bin` matching the images |
 | `nixosConfigurations.orangepi5b-{server,full}` | Native `aarch64-linux` system configs (for on-board / `aarch64` builds) |
 | `nixosConfigurations.orangepi5b-{server,full}-cross` | Cross `x86_64-linux -> aarch64-linux` system configs |
-| `nixosModules.{default,common,server,full}` | Reusable board modules (without `hosts/orangepi5b/local.nix`) |
+| `nixosModules.{default,common,server,full}` | Reusable board modules (without `hosts/orangepi5b/local.nix`; `default` is `server`) |
 | `lib.{mkBoardFlake,mkSystem,hostSystem,imageBuildSystem}` | Helpers for derivative flakes |
 
 ## Use this flake as board support
@@ -225,6 +231,8 @@ the full native + cross `nixosConfigurations`, images, `uboot`, formatter, and
         commonModules = [ ./hosts/my-board.nix ];
         variants = {
           server.module = orangepi5b-flake.nixosModules.server;
+          # Optional: also expose the full profile.
+          # full.module = orangepi5b-flake.nixosModules.full;
         };
       };
     in
@@ -323,6 +331,16 @@ nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
 ```
 
 </details>
+
+## Design notes
+
+Where mature, stock-nixpkgs Rust implementations have first-class NixOS support
+and preserve binary-cache hits and cross-compilation, this flake prefers them by
+default (currently `sudo-rs` and `ntpd-rs`; disable them with
+`lib.mkForce false` in your own module to get the stock services back).
+Interactive CLI toolkits are left to `hosts/orangepi5b/local.nix` or derivative
+flakes to keep the base images minimal. See [AGENTS.md](AGENTS.md) for the full
+maintainer guidelines.
 
 ## Troubleshooting
 
