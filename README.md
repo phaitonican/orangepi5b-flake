@@ -296,6 +296,11 @@ nixos-rebuild switch --flake .#orangepi5b-server \
   --target-host root@my-board --build-host root@my-board
 ```
 
+`lib.mkBoardFlake` produces the same output names and native/cross matrix as
+this repo, so the on-board, remote-build and `nh` workflows in
+[Update the board](#update-the-board) apply here too (just add
+`--target-host root@my-board` where relevant).
+
 Update board support (and `nixpkgs`, since it follows `orangepi5b-flake/nixpkgs`):
 
 ```shell
