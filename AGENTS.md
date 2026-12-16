@@ -2,145 +2,112 @@
 
 Guidance for automated agents and humans working on this repository.
 
-## What this repository is
+NixOS board support for the Orange Pi 5B (RK3588S): `server`/`full` profiles,
+native `aarch64` and cross `x86_64 -> aarch64` configs, reusable
+`lib`/`nixosModules`, SD/eMMC images, and a small U-Boot build.
 
-NixOS board support for the Orange Pi 5B (RK3588S). It provides two profiles
-(`server`, `full`), native `aarch64-linux` and cross `x86_64-linux -> aarch64`
-configurations, reusable `lib`/`nixosModules` outputs, SD/eMMC images and a
-small U-Boot build.
+## Goals
 
-## Primary goal
-
-Keep full hardware functionality while minimizing what has to be compiled,
-especially when `nixos-rebuild` runs on the board itself.
-
-- Prefer stock nixpkgs packages and configurations that the NixOS binary cache
-  already provides.
-- Do not override a package merely to reduce closure size, firmware size or
-  build time if the stock package provides the same functionality. Cache hits
-  beat small local builds.
-- A custom package/build is acceptable only when stock cannot provide the
-  required functionality, or when it is needed to make the supported build
-  paths work (for example native and cross builds). Document the reason next
+- Keep full hardware support (GPU/NPU/Wi-Fi/Bluetooth/eMMC) while minimizing
+  local compilation, especially for on-board `nixos-rebuild`.
+- Prefer stock nixpkgs packages/configs that hit the binary cache. Do not
+  override a package just to reduce closure size, firmware size or build time.
+- Custom builds are acceptable only when stock cannot provide required
+  functionality or native/cross build paths need them; document the reason next
   to the override.
-- Keep all existing functionality. Do not drop GPU/NPU/Wi-Fi/Bluetooth/eMMC
-  support to make a build cheaper.
 
 ## Rust-first guideline
 
-Prefer mature, stock-nixpkgs Rust implementations over C/Go/Python equivalents
-when they have first-class NixOS support and preserve binary-cache hits,
-`x86_64-linux -> aarch64-linux` cross-compilation, and hardware/runtime
-stability.
+Prefer mature stock Rust implementations when they have first-class NixOS
+support and preserve cache hits, cross-compilation, and runtime stability.
 
-- **Use Rust defaults in `modules/common.nix`** (with `lib.mkDefault`) for
-  well-supported system services such as `security.sudo-rs` (replacing `sudo`)
-  and `services.ntpd-rs` (replacing `systemd-timesyncd`).
-- **Keep stock non-Rust infrastructure** when no drop-in, NixOS-supported Rust
-  equivalent exists or when replacing it would hurt reliability or cacheability
-  (for example OpenSSH, U-Boot, the mainline kernel, Mesa, NetworkManager, and
-  `rkmon`).
-- **Do not globally override `pkgs.coreutils`** with `uutils`; that invalidates
-  NixOS binary-cache hits across the closure and risks script incompatibilities.
-- **Keep this public flake minimal**: put interactive Rust CLI toolkits (such
-  as `bottom`, `ripgrep`, `fd`, `eza`, `bat`, `helix`, `nh`) in derivative
-  flakes or `hosts/orangepi5b/local.nix` rather than `modules/common.nix`.
+- Use `security.sudo-rs` and `services.ntpd-rs` defaults in `modules/common.nix`
+  via `lib.mkDefault`.
+- Keep stock non-Rust infrastructure where no reliable drop-in exists
+  (OpenSSH, U-Boot, kernel, Mesa, NetworkManager, `rkmon`).
+- Do not globally override `pkgs.coreutils` with `uutils`; that breaks cache hits
+  and risks script incompatibilities.
+- Keep the public flake minimal: interactive Rust CLIs (`bottom`, `ripgrep`,
+  `fd`, `eza`, `bat`, `helix`, `nh`) belong in derivative flakes or
+  `hosts/orangepi5b/local.nix`, not `modules/common.nix`.
 
-### Current intentionally custom pieces
+### Intentionally custom pieces
 
 | Piece | Why it is custom | What not to do |
 | --- | --- | --- |
-| `pkgs/u-boot.nix` + `pkgs/u-boot/defconfig` | Upstream U-Boot has a 5B device tree but no defconfig. nixpkgs' `ubootOrangePi5` supplies the Rockchip blobs; only the defconfig and artifact list differ. | Do not pin a second U-Boot source/version in this repo. Follow nixpkgs. Do not claim a stock U-Boot package boots eMMC on the 5B unless it actually does. |
-| `overlays/orangepi-5b-wifi-bt.dts` | Upstream does not describe the AP6275P Wi-Fi/Bluetooth nodes yet. The overlay keeps the kernel package stock and only rebuilds the DTB. | Do not turn this back into `boot.kernelPatches`; that forces a local kernel build. Preserve fragment order (later fragments reference labels from earlier ones). |
-| Vendor BCM43752 / BCM4362A2 firmware in `modules/common.nix` | `linux-firmware` still does not ship these files. | Keep hashes and the pinned vendor revision. This is a fetch, not a compile. |
-| `rkmon` override in `modules/full.nix` | Only used for cross builds (e.g. `x86_64 -> aarch64`); upstream's static external link fails cross-compilation. Native builds use stock `pkgs.rkmon`. | Do not apply the override unconditionally or drop the conditional; that either breaks cross builds or prevents cache hits on the board. |
+| `pkgs/u-boot.nix` + `pkgs/u-boot/defconfig` | Upstream U-Boot has a 5B device tree but no defconfig; nixpkgs' `ubootOrangePi5` provides the Rockchip blobs. | Do not pin a second U-Boot source/version; follow nixpkgs. Do not claim stock U-Boot boots eMMC unless verified. |
+| `overlays/orangepi-5b-wifi-bt.dts` | Upstream lacks AP6275P Wi-Fi/Bluetooth nodes; the overlay keeps the kernel stock and only rebuilds the DTB. | Do not turn it into `boot.kernelPatches` (forces a kernel build). Preserve fragment order. |
+| Vendor BCM43752 / BCM4362A2 firmware in `modules/common.nix` | Not shipped by `linux-firmware`. | Keep hashes and the pinned revision; it is a fetch, not a compile. |
+| `rkmon` override in `modules/full.nix` | Cross builds only; upstream's static external link fails cross-compilation, while native builds use stock `pkgs.rkmon`. | Do not apply unconditionally or drop the conditional (breaks cross builds or loses cache hits). |
 
-Mesa must stay stock (`pkgs.mesa`). Its default build already contains the
-`panfrost` and `rocket` Gallium drivers, the `panfrost` Vulkan driver and
-Teflon. Do not add a driver-restricting `mesa.override` for size reasons.
+Mesa must stay stock (`pkgs.mesa`): it already includes the `panfrost`/`rocket`
+Gallium drivers, `panfrost` Vulkan and Teflon. No size-motivated
+`mesa.override`.
 
 ## Architecture invariants
 
-- `hostSystem = aarch64-linux` is the board/target. `imageBuildSystem =
-  x86_64-linux` is the optional cross build machine.
-- `nixosConfigurations` must stay native for `orangepi5b-<profile>` and cross
-  for `orangepi5b-<profile>-cross`.
-- `packages.<system>.<profile>` selects the matching build for the machine
-  running the build.
-- `modules/common.nix` is shared by both profiles, `lib.mkSystem`,
-  `lib.mkBoardFlake`, and the `nixosModules` outputs. Board options
-  (`orangepi5b.*`) live in `modules/options.nix`.
-- Prefer `lib.mkDefault` or an explicit `lib.mkOverride <priority>` so
-  derivative flakes can override board defaults. Use `lib.mkForce` only when
-  replacement, not a default, is intended.
-- Configure board settings through the `orangepi5b.*` options rather than
-  `specialArgs` or extra `mkSystem` parameters.
+- Target is `hostSystem = aarch64-linux`; optional cross builder is
+  `imageBuildSystem = x86_64-linux`.
+- Keep `nixosConfigurations.orangepi5b-<profile>` native and
+  `orangepi5b-<profile>-cross` cross; `packages.<system>.<profile>` picks the
+  matching build.
+- `modules/common.nix` is shared by profiles, `lib.mkSystem`,
+  `lib.mkBoardFlake`, and `nixosModules`; board options live in
+  `modules/options.nix`.
+- Prefer `lib.mkDefault`/`lib.mkOverride <priority>` for overridable defaults;
+  use `lib.mkForce` only for intentional replacement.
+- Configure board settings through `orangepi5b.*`, not `specialArgs` or extra
+  `mkSystem` parameters.
 
 ## Repository layout
 
-- `flake.nix`: inputs, native/cross systems, `lib` (`mkSystem`,
-  `mkBoardFlake`), `nixosModules`, packages, formatter and dev shell.
-- `modules/common.nix`: shared kernel/boot/storage/firmware/user/service/image
-  configuration.
-- `modules/server.nix`, `modules/full.nix`: only profile differences.
-- `modules/options.nix`: board options and defaults (`orangepi5b.*`).
-- `pkgs/u-boot.nix`, `pkgs/u-boot/defconfig`: Orange Pi 5B U-Boot package and
-  defconfig.
-- `overlays/`: device-tree overlays.
-- `hosts/orangepi5b/local.nix`: personal settings for this checkout (SSH keys,
-  hostname, packages). Imported only by this flake's own `boardOutputs`, so
-  the images and `nixosConfigurations` use it while the exported
-  `lib`/`nixosModules` outputs stay reusable board support.
-- `docs/u-boot.md`: in-place U-Boot update procedure. Keep it in sync with
-  `sdImage.firmwarePartitionOffset`, the LBA 64 write offset and the partition
-  layout.
-- `.github/workflows/`: `Check` (format check, flake evaluation, U-Boot build)
-  and scheduled `Image` (both profiles) workflows.
-- `flake.lock`: pins `nixpkgs`, which also selects the kernel and U-Boot.
-- `README.md`: user-facing behavior and workflows. Keep it in sync with code.
+- `flake.nix`: inputs, systems, `lib`, `nixosModules`, packages, formatter, dev
+  shell.
+- `modules/common.nix`: shared config; `server.nix`/`full.nix`: profile
+  differences only; `options.nix`: `orangepi5b.*` options.
+- `pkgs/u-boot.nix`, `pkgs/u-boot/defconfig`: U-Boot package/defconfig;
+  `overlays/`: device-tree overlays.
+- `hosts/orangepi5b/local.nix`: personal settings imported only by this flake's
+  `boardOutputs`; exported `lib`/`nixosModules` stay reusable.
+- `docs/u-boot.md`: in-place U-Boot procedure; keep in sync with
+  `sdImage.firmwarePartitionOffset`, the LBA 64 write offset and partition
+  layout. `docs/troubleshooting.md`: SSH-over-Wi-Fi and legacy resize notes.
+- `.github/workflows/`: `Check` (format, flake evaluation, U-Boot build) and
+  scheduled `Image` (both profiles).
+- `flake.lock` pins `nixpkgs` (also kernel/U-Boot); `README.md` documents
+  user-facing behavior/workflows and must stay in sync.
 
 ## Working on changes
 
-1. Read the relevant module and its comments before editing. Comments often
-   explain a deliberate workaround.
-2. Keep modules small and reusable. Put shared behavior in `modules/common.nix`
-   or a helper; keep profile files limited to what actually differs.
-3. Preserve existing comment quality. When changing a workaround, update or
-   remove its comment instead of leaving stale history.
-4. Format Nix files (CI checks the same files with `-- --check`):
+- Read the module and its comments first; comments explain deliberate
+  workarounds. Keep modules small/reusable: shared behavior goes in
+  `modules/common.nix` or a helper, profile files only hold differences.
+- Match `nixfmt` formatting, naming and file structure; explain *why* in
+  comments; factor shared native/cross logic; never commit `result*`, images or
+  secrets; keep the README accurate.
+- Format Nix files (CI checks with `-- --check`):
 
-   ```shell
-   nix fmt -- $(git ls-files '*.nix')
-   nix fmt -- --check $(git ls-files '*.nix')
-   ```
+  ```shell
+  nix fmt -- $(git ls-files '*.nix')
+  nix fmt -- --check $(git ls-files '*.nix')
+  ```
 
-5. Evaluate before building:
+- Evaluate before building:
 
-   ```shell
-   nix flake check --all-systems --no-build
-   ```
+  ```shell
+  nix flake check --all-systems --no-build
+  ```
 
-6. Build the cheapest real artifact first when U-Boot is affected:
+- When U-Boot is affected, build the cheapest real artifact first:
 
-   ```shell
-   nix build .#uboot --no-link
-   ```
+  ```shell
+  nix build .#uboot --no-link
+  ```
 
-7. For kernel/device-tree/image changes, build at least the affected image:
+- For kernel/device-tree/image changes, build at least the affected image (the
+  GitHub `Image` workflow also builds both profiles on a schedule):
 
-   ```shell
-   nix build .#server --no-link
-   nix build .#full --no-link
-   ```
-
-   The GitHub `Image` workflow also builds both images on a schedule.
-
-## Style and review expectations
-
-- Match the existing Nix formatting (`nixfmt`), naming and file structure.
-- Prefer clear, complete sentences in comments; explain *why*, not just *what*.
-- Avoid unnecessary duplication. If native and cross paths share logic, factor
-  it into `flake.nix` or `modules/common.nix`.
-- Do not commit generated `result*` links, images or local secrets.
-- Keep the README accurate when changing defaults, build sources, update
-  procedures or supported features.
+  ```shell
+  nix build .#server --no-link
+  nix build .#full --no-link
+  ```
