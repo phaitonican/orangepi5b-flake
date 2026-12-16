@@ -364,6 +364,25 @@ nixosConfigurations.my-board = nixpkgs.lib.nixosSystem {
 
 ## Design notes
 
+### Hardware support and upstreaming
+
+The AP6275P Wi-Fi/Bluetooth device-tree overlay
+(`overlays/orangepi-5b-wifi-bt.dts`) is only needed because upstream does not
+describe those nodes yet. The patch adding them was posted on 23 November 2026
+([lore.kernel.org/linux-rockchip/20261123105358.640680-1-cenk.uluisik@googlemail.com](https://lore.kernel.org/linux-rockchip/20261123105358.640680-1-cenk.uluisik@googlemail.com/T/#u))
+and is expected to be included in the next kernel release, Linux 7.5, which is
+scheduled for around late February / early March 2027. Even after 7.5 is
+released, it takes a while until nixpkgs updates its kernel to a version that
+contains the patch, so the overlay will stay until then and can be removed once
+the flake's kernel already includes the upstream nodes.
+
+Testing status:
+
+- **Wi-Fi:** tested and works.
+- **GPU and HDMI:** tested once with another flake and worked, so they should
+  work here too.
+- **NPU and Bluetooth:** not tested yet, but they should theoretically work.
+
 Where mature, stock-nixpkgs Rust implementations have first-class NixOS support
 and preserve binary-cache hits and cross-compilation, this flake prefers them by
 default (currently `sudo-rs` and `ntpd-rs`; disable them with
@@ -423,4 +442,7 @@ df -h /
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+0BSD (BSD Zero Clause), see [LICENSE](LICENSE). It grants unrestricted use
+without requiring attribution or retaining a copyright notice.
+
+`pkgs/u-boot/defconfig` is derived from U-Boot and follows its GPL-2.0 terms.
